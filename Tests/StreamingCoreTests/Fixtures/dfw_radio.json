@@ -1,0 +1,92 @@
+{
+  "station": {
+    "id": 3,
+    "name": "El Rancho De Dallas",
+    "shortcode": "dfw_radio",
+    "description": "",
+    "frontend": "icecast",
+    "backend": "liquidsoap",
+    "timezone": "America/Chicago",
+    "listen_url": "https://radio.myrocketradio.com/listen/dfw_radio/radio.mp3",
+    "url": null,
+    "public_player_url": "https://radio.myrocketradio.com/public/dfw_radio",
+    "playlist_pls_url": "https://radio.myrocketradio.com/public/dfw_radio/playlist.pls",
+    "playlist_m3u_url": "https://radio.myrocketradio.com/public/dfw_radio/playlist.m3u",
+    "is_public": true,
+    "requests_enabled": false,
+    "mounts": [
+      {
+        "id": 3,
+        "name": "/radio.mp3 (128kbps MP3)",
+        "url": "https://radio.myrocketradio.com/listen/dfw_radio/radio.mp3",
+        "bitrate": 128,
+        "format": "mp3",
+        "listeners": {
+          "total": 0,
+          "unique": 0,
+          "current": 0
+        },
+        "path": "/radio.mp3",
+        "is_default": true
+      },
+      {
+        "id": 6,
+        "name": "64 kbps AAC",
+        "url": "https://radio.myrocketradio.com/listen/dfw_radio/radio.aac",
+        "bitrate": 64,
+        "format": "aac",
+        "listeners": {
+          "total": 0,
+          "unique": 0,
+          "current": 0
+        },
+        "path": "/radio.aac",
+        "is_default": false
+      }
+    ],
+    "remotes": [],
+    "hls_enabled": false,
+    "hls_is_default": false,
+    "hls_url": null,
+    "hls_listeners": 0
+  },
+  "listeners": {
+    "total": 0,
+    "unique": 0,
+    "current": 0
+  },
+  "live": {
+    "is_live": false,
+    "streamer_name": "",
+    "broadcast_start": null,
+    "art": null
+  },
+  "now_playing": {
+    "sh_id": 0,
+    "played_at": 0,
+    "duration": 0,
+    "playlist": null,
+    "playlist_chain": null,
+    "playlist_source": null,
+    "streamer": null,
+    "is_request": false,
+    "song": {
+      "id": "5a6a865199cf5df73b1417326d2ff24f",
+      "art": "https://radio.myrocketradio.com/static/vite_dist/assets/generic_song-7JSFKOXX.jpg",
+      "custom_fields": [],
+      "text": "Station Offline",
+      "artist": "",
+      "title": "Station Offline",
+      "album": "",
+      "genre": "",
+      "isrc": "",
+      "lyrics": ""
+    },
+    "elapsed": 1796703949,
+    "remaining": 0
+  },
+  "playing_next": null,
+  "song_history": [],
+  "is_online": false,
+  "cache": null
+}

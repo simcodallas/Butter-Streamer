@@ -1,0 +1,13 @@
+# Local Icecast plus a Liquidsoap harbor that behaves like AzuraCast's live DJ input.
+#   docker compose up --build
+# Icecast source password: butter   admin password: butter   mount: /butter-put or any mount you choose
+# Harbor DJ: username studio, password secret, mount /, port 18005, no TLS
+services:
+  icecast:
+    build: ./docker/icecast
+    ports:
+      - "8000:8000"
+  harbor:
+    build: ./docker/liquidsoap
+    ports:
+      - "18005:18005"

@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install codecs and test servers
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libmp3lame-dev libopus-dev icecast2 liquidsoap
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0.3"
+      - name: Start Icecast and Liquidsoap harbor
+        run: bash scripts/start-test-servers.sh
+      - name: Test
+        run: swift test
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen and codecs
+        run: brew install xcodegen lame opus
+      - name: Test the core
+        run: swift test
+      - name: Generate the Xcode project
+        run: xcodegen generate
+      - name: Build the Mac app
+        run: xcodebuild -project ButterStreamer.xcodeproj -scheme ButterStreamer -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Build the iOS app
+        run: xcodebuild -project ButterStreamer.xcodeproj -scheme ButterStreamerIOS -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

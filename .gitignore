@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+.idea/
+*.dSYM
+App/*.app
+*.moved-aside
+build/
+.cache/
+*.log
