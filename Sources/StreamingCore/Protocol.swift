@@ -181,7 +181,7 @@ public struct HTTPStatus: Equatable, Sendable {
 public enum HTTPResponseParser {
     /// Accepts `HTTP/1.0 200 OK`, `HTTP/1.1 401 ...`, and `ICY 200 OK`.
     public static func parse(_ data: Data) -> HTTPStatus? {
-        guard let text = String(data: data, encoding: .isoLatin1) else { return nil }
+        let text = String(latin1: data)
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
         let parts = normalized.components(separatedBy: "\n\n")
         let head = parts.first ?? normalized
@@ -214,7 +214,7 @@ public enum HTTPResponseParser {
 
     /// Shoutcast v1 replies `OK2` before the icy header block. Anything else is a refusal.
     public static func shoutcastV1Accepted(_ data: Data) -> Bool {
-        let text = String(data: data, encoding: .isoLatin1) ?? ""
+        let text = String(latin1: data)
         return text.uppercased().contains("OK2")
     }
 }
@@ -469,5 +469,16 @@ public enum IcecastStatusJSON {
         if let one = value as? [String: Any] { return [one] }
         if let many = value as? [[String: Any]] { return many }
         return []
+    }
+}
+
+extension String {
+    /// Decodes bytes as ISO-8859-1. Every byte maps to the code point of the same value, so this
+    /// never fails. swift-corelibs-foundation 6.0 returns nil from
+    /// `String(data:encoding: .isoLatin1)`, so the wire parsers use this on every platform.
+    public init(latin1 data: Data) {
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: data.map { Unicode.Scalar($0) })
+        self.init(scalars)
     }
 }

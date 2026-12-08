@@ -29,6 +29,7 @@ final class BroadcastModel: ObservableObject {
     private var capture: AudioCapturing?
     private var booted = false
     private var lastScriptedSong = ""
+    private var lastScriptPoll = Date.distantPast
 
     init() {
         let secrets = KeychainSecretStore()
@@ -239,6 +240,10 @@ final class BroadcastModel: ObservableObject {
     private func readNowPlayingScripts() {
         #if os(macOS)
         guard configuration.metadata.appleMusicEnabled || configuration.metadata.spotifyEnabled else { return }
+        // poll() runs every 0.2 s; AppleScript round-trips are slow, so ask the players every 2 s.
+        let now = Date()
+        guard now.timeIntervalSince(lastScriptPoll) >= 2 else { return }
+        lastScriptPoll = now
         let song: SongMetadata?
         if configuration.metadata.appleMusicEnabled {
             song = NowPlayingScripts.appleMusic()

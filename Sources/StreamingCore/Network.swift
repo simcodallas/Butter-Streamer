@@ -357,8 +357,8 @@ public enum SourceSession {
             if chunk.isEmpty { break }
             data.append(chunk)
             if data.containsHeaderEnd { break }
-            if let text = String(data: data, encoding: .isoLatin1), text.uppercased().contains("OK2") { break }
-            let lower = String(data: data, encoding: .isoLatin1)?.lowercased() ?? ""
+            if String(latin1: data).uppercased().contains("OK2") { break }
+            let lower = String(latin1: data).lowercased()
             if lower.contains("invalid") || lower.contains("error") { break }
         }
         return data
@@ -524,7 +524,7 @@ public final class MetadataHTTPServer {
         }
         let head = request.subdata(in: 0..<headRange.lowerBound)
         var body = request.subdata(in: headRange.upperBound..<request.count)
-        let headText = String(data: head, encoding: .isoLatin1) ?? ""
+        let headText = String(latin1: head)
         let lines = headText.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard let first = lines.first else { return }
         let pieces = first.split(separator: " ")

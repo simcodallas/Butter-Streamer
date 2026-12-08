@@ -596,7 +596,7 @@ private struct SongFilePoller {
     mutating func poll() -> SongMetadata? {
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return nil }
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
-        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+        let text = String(data: data, encoding: .utf8) ?? String(latin1: data)
         let modified = ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let key = "\(modified)|\(text)"
         if key == lastKey { return nil }

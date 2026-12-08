@@ -94,7 +94,7 @@ final class ProtocolMetadataTests: XCTestCase {
         XCTAssertTrue(text.contains("Authorization: Basic c3R1ZGlvOnNlY3JldA=="))
 
         let latin = MetadataDelivery.icecast(host: "h", port: 80, mount: "/stream", credentials: SourceCredentials(username: "admin", password: "pw"), encoding: .latin1, useTLS: false)
-        let latinText = String(data: MetadataWire.request(delivery: latin, song: "Café"), encoding: .isoLatin1)!
+        let latinText = String(latin1: MetadataWire.request(delivery: latin, song: "Café"))
         XCTAssertTrue(latinText.contains("song=Caf%E9"))
         XCTAssertTrue(latinText.contains("charset=ISO-8859-1"))
         XCTAssertTrue(latinText.contains("mount=%2Fstream"))

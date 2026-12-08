@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import StreamingCore
 #if os(macOS)
 import AppKit
@@ -561,6 +562,7 @@ struct SettingsPage: View {
 }
 
 /// Writable fields for one server row. Keeps the Form from copying the whole array on every keystroke helper.
+@MainActor
 struct ServerFieldBinding {
     var model: BroadcastModel
     var id: UUID
@@ -597,7 +599,6 @@ struct ServerFieldBinding {
     }
 }
 
-import UniformTypeIdentifiers
 
 struct ImportExportButtons: View {
     @EnvironmentObject private var model: BroadcastModel

@@ -468,42 +468,37 @@ public final class AppleAACEncoder: AudioEncoder {
         guard let converter else { return Data() }
         var output = Data()
         let packetFrames = framesPerPacket
+        let maxPacketBytes = 1536 * channels
         while pending.count / channels >= packetFrames {
-            let box = AACInput(samples: pending, channels: channels, offset: 0)
+            // Hand the converter exactly the frames we have. When it asks for more than that,
+            // the input proc answers aacNoMoreInput and the converter keeps what it already took.
+            let box = AACInput(samples: pending, channels: channels)
             let user = Unmanaged.passUnretained(box).toOpaque()
-            var out = [UInt8](repeating: 0, count: 2048)
             var packets: UInt32 = 1
-            var status: OSStatus = noErr
-            out.withUnsafeMutableBytes { raw in
-                var list = AudioBufferList()
-                list.mNumberBuffers = 1
-                list.mBuffers.mNumberChannels = UInt32(channels)
-                list.mBuffers.mDataByteSize = UInt32(raw.count)
-                list.mBuffers.mData = raw.baseAddress
-                status = AudioConverterFillComplexBuffer(
-                    converter,
-                    aacInputProc,
-                    user,
-                    &packets,
-                    &list,
-                    nil
-                )
-                if status == noErr && packets > 0 {
-                    let produced = Int(list.mBuffers.mDataByteSize)
-                    if produced > 0 {
-                        let header = ADTSHeader.bytes(profile: profile, sampleRate: sampleRate, channels: channels, aacFrameLength: produced)
-                        output.append(contentsOf: header)
-                        output.append(raw.prefix(produced))
-                    }
+            var packetDescription = AudioStreamPacketDescription()
+            let out = UnsafeMutableRawPointer.allocate(byteCount: maxPacketBytes, alignment: 16)
+            defer { out.deallocate() }
+            var list = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: UInt32(channels), mDataByteSize: UInt32(maxPacketBytes), mData: out)
+            )
+            let status = AudioConverterFillComplexBuffer(converter, aacInputProc, user, &packets, &list, &packetDescription)
+            if (status == noErr || status == aacNoMoreInput) && packets > 0 {
+                let produced = Int(packetDescription.mDataByteSize > 0 ? packetDescription.mDataByteSize : list.mBuffers.mDataByteSize)
+                if produced > 0, let data = list.mBuffers.mData {
+                    let header = ADTSHeader.bytes(profile: profile, sampleRate: sampleRate, channels: channels, aacFrameLength: produced)
+                    output.append(contentsOf: header)
+                    output.append(data.assumingMemoryBound(to: UInt8.self).advanced(by: Int(packetDescription.mStartOffset)), count: produced)
                 }
             }
-            let consumed = min(pending.count, box.offset * channels)
+            let consumed = min(pending.count, box.consumedFrames * channels)
             if consumed > 0 {
                 pending.removeFirst(consumed)
-            } else {
-                break
             }
-            if status != noErr { break }
+            if status != noErr && status != aacNoMoreInput {
+                throw StreamIOError("AAC encoder failed (\(status))")
+            }
+            if consumed == 0 && packets == 0 { break }
         }
         return output
     }
@@ -511,15 +506,28 @@ public final class AppleAACEncoder: AudioEncoder {
     public func flush() throws -> Data { Data() }
 }
 
+/// Returned by the input proc when it has handed over everything it holds. Any non-zero
+/// value works; the converter stops this call and keeps the frames it has already buffered.
+private let aacNoMoreInput: OSStatus = 0x6E6F_6D6F // 'nomo'
+
+/// Owns a stable copy of the PCM for one fill call, so the pointer given to the converter
+/// stays valid for as long as the converter may read it.
 private final class AACInput {
-    var samples: [Float]
-    var channels: Int
-    var offset: Int
-    init(samples: [Float], channels: Int, offset: Int) {
-        self.samples = samples
-        self.channels = channels
-        self.offset = offset
+    let storage: UnsafeMutablePointer<Float>
+    let frames: Int
+    let channels: Int
+    var consumedFrames = 0
+
+    init(samples: [Float], channels: Int) {
+        self.channels = max(1, channels)
+        self.frames = samples.count / self.channels
+        storage = UnsafeMutablePointer<Float>.allocate(capacity: max(1, samples.count))
+        samples.withUnsafeBufferPointer { buffer in
+            if let base = buffer.baseAddress { storage.initialize(from: base, count: samples.count) }
+        }
     }
+
+    deinit { storage.deallocate() }
 }
 
 private func aacInputProc(
@@ -529,25 +537,24 @@ private func aacInputProc(
     _ outDataPacketDescription: UnsafeMutablePointer<UnsafeMutablePointer<AudioStreamPacketDescription>?>?,
     _ userData: UnsafeMutableRawPointer?
 ) -> OSStatus {
-    guard let userData else { return -1 }
+    guard let userData else {
+        ioNumberDataPackets.pointee = 0
+        return aacNoMoreInput
+    }
     let box = Unmanaged<AACInput>.fromOpaque(userData).takeUnretainedValue()
-    let available = (box.samples.count / max(1, box.channels)) - box.offset
+    let available = box.frames - box.consumedFrames
     let frames = min(Int(ioNumberDataPackets.pointee), max(0, available))
     if frames <= 0 {
         ioNumberDataPackets.pointee = 0
-        return -1
+        return aacNoMoreInput
     }
-    let channels = box.channels
-    let start = box.offset * channels
-    box.offset += frames
-    return box.samples.withUnsafeBufferPointer { buf in
-        guard let base = buf.baseAddress else { return OSStatus(-1) }
-        ioData.pointee.mNumberBuffers = 1
-        ioData.pointee.mBuffers.mNumberChannels = UInt32(channels)
-        ioData.pointee.mBuffers.mDataByteSize = UInt32(frames * channels * 4)
-        ioData.pointee.mBuffers.mData = UnsafeMutableRawPointer(mutating: base + start)
-        ioNumberDataPackets.pointee = UInt32(frames)
-        return noErr
-    }
+    let start = box.consumedFrames * box.channels
+    box.consumedFrames += frames
+    ioData.pointee.mNumberBuffers = 1
+    ioData.pointee.mBuffers.mNumberChannels = UInt32(box.channels)
+    ioData.pointee.mBuffers.mDataByteSize = UInt32(frames * box.channels * MemoryLayout<Float>.size)
+    ioData.pointee.mBuffers.mData = UnsafeMutableRawPointer(box.storage + start)
+    ioNumberDataPackets.pointee = UInt32(frames)
+    return noErr
 }
 #endif

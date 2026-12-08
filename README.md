@@ -6,6 +6,23 @@ The macOS app targets macOS 13 and later. The same SwiftUI screens target iPhone
 
 BUTT ([broadcast using this tool](https://danielnoethen.de/butt/)) is the feature reference. Its code is GPL and is not copied here.
 
+## Download and first run (Mac)
+
+1. Download `ButterStreamer-macOS.dmg` (or `ButterStreamer-macOS.zip`) from the [latest release](https://github.com/simcodallas/Butter-Streamer/releases/latest).
+2. DMG: open it and drag **ButterStreamer** onto **Applications**. Zip: double-click it and move `ButterStreamer.app` to `/Applications`.
+3. The app is **ad-hoc signed, not notarized**, so macOS blocks the first launch with "Apple could not verify…" or "unidentified developer". Open it once in one of these ways:
+   - In Finder, **right-click (or Control-click) ButterStreamer → Open**, then click **Open** in the dialog. (macOS 13–14.)
+   - Or try to open it normally, then go to **System Settings → Privacy & Security**, scroll to the message about ButterStreamer, click **Open Anyway**, confirm with your password, and click **Open**. On macOS 15 and later this is the only way.
+   - Terminal alternative: `xattr -dr com.apple.quarantine /Applications/ButterStreamer.app`.
+4. Permission prompts:
+   - **Microphone**: macOS asks the first time Butter opens an input. Click **Allow**. If you clicked Don't Allow, turn it on in System Settings → Privacy & Security → Microphone.
+   - **Screen & System Audio Recording**: only when you choose system audio as the input. Allow it in System Settings → Privacy & Security → Screen Recording (macOS 15 calls it "Screen & System Audio Recording"), then quit and reopen Butter.
+   - **Automation** (Music / Spotify): only when Now Playing from those apps is turned on. Click **OK**.
+   - **Incoming network connections**: only if the local metadata API is turned on and the firewall is enabled. Click **Allow**.
+5. Pick a station (Rocket Radio, Rocket Radio Latino, El Rancho de Dallas), enter the `studio` DJ password, save it, and press **Connect**. Use **Test tone** first if you want to check the server before going live.
+
+MP3 (LAME) and Opus libraries are bundled inside the app, so Homebrew is not needed. AAC uses Apple's built-in encoder.
+
 ## Rocket Radio
 
 The owner's stations run AzuraCast 0.24.1 at `radio.myrocketradio.com` (documented address `192.3.55.76`). The public listener front is Icecast. The studio side is Liquidsoap's harbor: plain Icecast source protocol, mount `/`, no TLS. Each station has a DJ account whose username is `studio`. The password is the DJ password you type once; Butter stores it in the Keychain and does not put it in the settings file.
@@ -16,7 +33,7 @@ The owner's stations run AzuraCast 0.24.1 at `radio.myrocketradio.com` (document
 | Rocket Radio Latino | `rocket_radio_latino` | 8015 | `/listen/rocket_radio_latino/radio.mp3` | `/listen/rocket_radio_latino/radio.aac` | `/public/rocket_radio_latino` |
 | El Rancho de Dallas | `dfw_radio` | 8025 | `/listen/dfw_radio/radio.mp3` | `/listen/dfw_radio/radio.aac` | `/public/dfw_radio` |
 
-Host for all three: `radio.myrocketradio.com`. The display name "El Rancho de Dallas" is the one to show; AzuraCast currently spells the live station name "El Rancho De Dallas". The short name stays `dfw_radio`.
+Host for all three: `radio.myrocketradio.com`. The display name is "El Rancho de Dallas" (lowercase "de"), matching AzuraCast. The short name stays `dfw_radio`.
 
 The app ships these three as AzuraCast server profiles. Pick one, enter the DJ password, press Connect. The profile is already set to:
 
