@@ -74,8 +74,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build | tee xcodebuild-ios.log | grep -E '(error|BUILD)' || true
           grep -q 'BUILD SUCCEEDED' xcodebuild-ios.log
+      - name: Cache universal codecs
+        id: codecs
+        uses: actions/cache@v4
+        with:
+          path: codecs
+          key: codecs-${{ hashFiles('scripts/build-codecs-macos.sh') }}
+      - name: Build LAME and Opus (universal, macOS 13+)
+        if: steps.codecs.outputs.cache-hit != 'true'
+        run: bash scripts/build-codecs-macos.sh codecs
       - name: Package (bundle codecs, ad-hoc sign, zip, dmg)
-        run: bash scripts/package-macos.sh DerivedData/Build/Products/Release/ButterStreamer.app release-out
+        run: bash scripts/package-macos.sh DerivedData/Build/Products/Release/ButterStreamer.app release-out codecs
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4

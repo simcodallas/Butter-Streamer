@@ -8,9 +8,11 @@ MP3 encoding calls [LAME](https://lame.sourceforge.io/) (`libmp3lame`) through `
 
 If you ship the app with LAME linked or bundled, you need to follow the LGPL: ship the LAME license, and either dynamically link a replaceable library or offer the object files a user would need to relink. Pointing the app at a `libmp3lame.dylib` you built yourself satisfies the dynamic-link path. A Homebrew install is fine for your own machine and is not a distribution.
 
+The release builds (GitHub Releases) bundle an unmodified LAME 3.100, built from the upstream source tarball by `scripts/build-codecs-macos.sh`, as a separate replaceable `Contents/Frameworks/libmp3lame.0.dylib`. You can swap in your own build of the same library. The LAME license is in `Contents/Resources/Licenses/LAME-COPYING.txt`, and the source is at https://lame.sourceforge.io/.
+
 ## Opus
 
-Opus encoding calls [libopus](https://opus-codec.org/) through `dlopen` when that library is installed. Opus is BSD-licensed.
+Opus encoding calls [libopus](https://opus-codec.org/) through `dlopen` when that library is installed. Opus is BSD-licensed. Release builds bundle libopus 1.5.2 built from the upstream tarball as `Contents/Frameworks/libopus.0.dylib`, with its license in `Contents/Resources/Licenses/OPUS-COPYING.txt`.
 
 ## Apple frameworks
 

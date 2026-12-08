@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Bundle libmp3lame/libopus into the app, ad-hoc sign it, and produce a zip and a DMG.
-# Usage: scripts/package-macos.sh path/to/ButterStreamer.app out-dir
+# Usage: scripts/package-macos.sh path/to/ButterStreamer.app out-dir codecs-dir
 set -euo pipefail
 SRC_APP="$1"
 OUT="$2"
+CODECS="$(cd "$3" && pwd)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -17,41 +18,19 @@ mkdir -p "$FW"
 APP_ARCHS="$(lipo -archs "$APP/Contents/MacOS/ButterStreamer")"
 echo "App architectures: $APP_ARCHS"
 
-# Try to get the Intel bottle too so the codecs are universal like the app.
-intel_dylib() {
-  local formula="$1" lib="$2" tag tarball
-  for tag in sequoia sonoma ventura; do
-    brew fetch --force-bottle --bottle-tag="$tag" "$formula" >/dev/null 2>&1 || continue
-    tarball="$(brew --cache --force-bottle --bottle-tag="$tag" "$formula" 2>/dev/null || true)"
-    if [ -n "$tarball" ] && [ -f "$tarball" ]; then
-      mkdir -p "$WORK/$formula-x86"
-      tar -xzf "$tarball" -C "$WORK/$formula-x86"
-      local found
-      found="$(find "$WORK/$formula-x86" -name "$lib" -type f | head -1)"
-      if [ -n "$found" ] && lipo -archs "$found" | grep -q x86_64; then
-        echo "$found"
-        return 0
-      fi
-    fi
+# Codecs come from scripts/build-codecs-macos.sh: universal, macOS 13+, no Homebrew links.
+for lib in libmp3lame.0.dylib libopus.0.dylib; do
+  cp "$CODECS/$lib" "$FW/$lib"
+  chmod u+w "$FW/$lib"
+  install_name_tool -id "@rpath/$lib" "$FW/$lib"
+  for arch in $APP_ARCHS; do
+    lipo -archs "$FW/$lib" | grep -qw "$arch" || { echo "ERROR: $lib lacks $arch" >&2; exit 1; }
   done
-  return 1
-}
-
-for pair in "lame:libmp3lame.0.dylib" "opus:libopus.0.dylib"; do
-  formula="${pair%%:*}"
-  lib="${pair##*:}"
-  native="$(brew --prefix "$formula")/lib/$lib"
-  native="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$native")"
-  dest="$FW/$lib"
-  if [[ "$APP_ARCHS" == *x86_64* ]] && [[ "$(lipo -archs "$native")" != *x86_64* ]] && intel="$(intel_dylib "$formula" "$lib")"; then
-    lipo -create "$native" "$intel" -output "$dest"
-  else
-    cp "$native" "$dest"
-  fi
-  chmod u+w "$dest"
-  install_name_tool -id "@rpath/$lib" "$dest"
-  echo "$lib architectures: $(lipo -archs "$dest")"
+  echo "$lib architectures: $(lipo -archs "$FW/$lib")"
 done
+mkdir -p "$APP/Contents/Resources/Licenses"
+cp "$CODECS"/*-COPYING.txt "$APP/Contents/Resources/Licenses/" 2>/dev/null || true
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/Licenses/" 2>/dev/null || true
 
 # The app loads codecs with dlopen from Contents/Frameworks; make sure nothing points at Homebrew.
 fail=0
@@ -75,6 +54,45 @@ codesign --force --sign - --timestamp=none \
   --entitlements "$ROOT/App/macOS/ButterStreamer.entitlements" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|flags'
+
+# The signed codecs must load and expose the symbols the app resolves with dlsym.
+python3 - "$FW" <<'PY'
+import ctypes, sys
+fw = sys.argv[1]
+lame = ctypes.CDLL(fw + "/libmp3lame.0.dylib")
+lame.lame_init.restype = ctypes.c_void_p
+lame.get_lame_version.restype = ctypes.c_char_p
+assert lame.lame_init(), "lame_init returned NULL"
+for name in ["lame_set_in_samplerate", "lame_set_num_channels", "lame_set_brate", "lame_set_quality",
+             "lame_set_mode", "lame_set_bWriteVbrTag", "lame_init_params", "lame_encode_buffer_interleaved",
+             "lame_encode_buffer", "lame_encode_flush", "lame_close"]:
+    getattr(lame, name)
+opus = ctypes.CDLL(fw + "/libopus.0.dylib")
+opus.opus_get_version_string.restype = ctypes.c_char_p
+for name in ["opus_encoder_create", "opus_encode", "opus_encoder_destroy"]:
+    getattr(opus, name)
+print("LAME", lame.get_lame_version().decode(), "/", opus.opus_get_version_string().decode(), "load OK")
+PY
+for d in "$FW"/*.dylib; do
+  for arch in $APP_ARCHS; do
+    nm -arch "$arch" -gU "$d" | grep -qE ' _(lame_init|opus_encoder_create)$' || { echo "ERROR: $d ($arch) missing exports" >&2; exit 1; }
+  done
+done
+
+# Launch smoke test: the app should still be running after a few seconds.
+"$APP/Contents/MacOS/ButterStreamer" > "$WORK/launch.log" 2>&1 &
+pid=$!
+sleep 8
+if kill -0 "$pid" 2>/dev/null; then
+  echo "Launch smoke test: app still running after 8 s"
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+else
+  code=0; wait "$pid" || code=$?
+  echo "Launch smoke test: app exited early with $code" >&2
+  cat "$WORK/launch.log" >&2
+  exit 1
+fi
 
 rm -f "$OUT/ButterStreamer-macOS.zip" "$OUT/ButterStreamer-macOS.dmg"
 ditto -c -k --keepParent "$APP" "$OUT/ButterStreamer-macOS.zip"

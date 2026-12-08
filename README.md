@@ -83,7 +83,19 @@ open ButterStreamer.xcodeproj
 
 4. Run the **ButterStreamer** scheme. For iPhone or iPad, run **ButterStreamerIOS**.
 
-`swift test` runs the engine tests. On a Mac without a local Icecast, the integration tests skip; everything else still runs. LAME is loaded with `dlopen` from `/opt/homebrew/lib/libmp3lame.dylib`, `/usr/local/lib`, or `Contents/Frameworks` inside the app bundle.
+`swift test` runs the engine tests. On a Mac without a local Icecast, the integration tests skip; everything else still runs. LAME and Opus are loaded with `dlopen`, first from `Contents/Frameworks` inside the app bundle, then from `/opt/homebrew/lib` or `/usr/local/lib`.
+
+To build the same self-contained app the release uses (universal, ad-hoc signed, codecs bundled):
+
+```bash
+bash scripts/build-codecs-macos.sh codecs          # LAME 3.100 + Opus 1.5.2, arm64 + x86_64, macOS 13+
+xcodebuild -project ButterStreamer.xcodeproj -scheme ButterStreamer -configuration Release \
+  -destination 'generic/platform=macOS' -derivedDataPath DerivedData \
+  CODE_SIGNING_ALLOWED=NO ENABLE_HARDENED_RUNTIME=NO build
+bash scripts/package-macos.sh DerivedData/Build/Products/Release/ButterStreamer.app release-out codecs
+```
+
+The GitHub Actions workflow (`.github/workflows/ci.yml`) runs exactly this on every push, and on a `v*` tag it publishes the zip and DMG as a GitHub Release.
 
 MP3 on iOS needs a `libmp3lame` you built for the iOS SDK and embedded in the app. Until then, switch the encoder to AAC. AAC uses AudioToolbox on both Mac and iOS and is wrapped in ADTS (`audio/aac`), which Icecast and the harbor accept.
 
@@ -143,9 +155,10 @@ Export from the Servers page writes JSON. Passwords stay in the Keychain unless 
 
 Direct distribution (Developer ID, notarized) is the build that matches this app:
 
-- Hardened Runtime is on. The entitlements allow microphone input plus incoming and outgoing network, so a notarized build can capture audio and run the local metadata API.
+- Hardened Runtime is on in `project.yml`. The entitlements allow microphone input, Apple Events (Music/Spotify), plus incoming and outgoing network, so a notarized build can capture audio and run the local metadata API.
+- The GitHub release build is **ad-hoc signed with Hardened Runtime off** (`ENABLE_HARDENED_RUNTIME=NO`). Hardened Runtime's library validation would refuse to `dlopen` ad-hoc signed codec dylibs, and notarization needs a Developer ID anyway. A Developer ID build should sign the bundled dylibs with the same Team ID and keep Hardened Runtime on.
 - The Mac target is **not** sandboxed. Sandboxing fights ScreenCaptureKit, a user-chosen recordings folder, and a localhost server on a port you pick. If you turn the sandbox on, you will also need user-selected file access and you should expect system-audio capture to get harder.
-- Ship `libmp3lame.dylib` inside `Contents/Frameworks`, signed with the same Team ID, if the app should encode MP3 on a machine that does not have Homebrew. See `THIRD_PARTY_NOTICES.md` for the LGPL.
+- `scripts/package-macos.sh` already puts `libmp3lame.0.dylib` and `libopus.0.dylib` inside `Contents/Frameworks`. For Developer ID, sign them with the same Team ID. See `THIRD_PARTY_NOTICES.md` for the LGPL.
 - Notarize with `notarytool` after signing. The microphone prompt comes from `NSMicrophoneUsageDescription`. System audio additionally needs Screen Recording (`NSScreenCaptureUsageDescription`). Music and Spotify need Automation (`NSAppleEventsUsageDescription`).
 
 The Mac App Store is a poor fit for the system-audio path and for bundling LAME. A sandbox-friendly subset (microphone, AAC, outgoing Icecast, no local metadata server) could be carved out later. It is not the configuration checked in.
@@ -163,9 +176,17 @@ This workspace is Linux, without Xcode. Verified by `swift test` against real lo
 - LAME produced an MP3 frame sync. Opus produced an `OggS` page when libopus was installed. ADTS header bits, Ogg CRC, ICY insertion, percent-encoding (UTF-8 and Latin-1), the metadata HTTP API, AzuraCast JSON fixtures captured from the public API, and a live read of `https://radio.myrocketradio.com/api/nowplaying/dfw_radio` (short code `dfw_radio`, public player URL, station name).
 - Settings round-trip and a sample `.buttrc` import.
 
-Not verified, because this machine cannot compile Apple frameworks:
+Verified on GitHub Actions macOS runners (latest stable Xcode):
 
-- The SwiftUI app, menu bar extra, Core Audio device selection, ScreenCaptureKit, AudioToolbox AAC, Keychain, and AppleScript Now Playing. Those files are written against the macOS 13 / iOS 16 APIs and are what the macOS GitHub Actions job builds (`xcodebuild` for the Mac app and the iOS Simulator). This Origin repo does not run that job by itself.
+- `swift test` on macOS, including an AudioToolbox AAC test that encodes 2 s of audio at 44.1/48 kHz, stereo and mono, and walks the ADTS frame chain.
+- The Mac app compiles as a universal (arm64 + x86_64) Release build, and the iOS app compiles for the Simulator.
+- The packaged app: bundled LAME/Opus load and export the symbols the app resolves, `otool -L` shows no Homebrew paths, `codesign --verify --deep --strict` passes on the app and on the copy inside the zip, and the app launches and keeps running for 8 seconds.
+
+Not verified:
+
+- Live audio capture (microphone, audio interfaces, ScreenCaptureKit system audio), the permission prompts, Keychain, and AppleScript Now Playing on a real Mac. CI runners have no audio hardware and no person to answer prompts.
+- Streaming from the app itself to a server. The engine is tested against local Icecast and Liquidsoap on Linux; the app UI path to a real AzuraCast station has not been exercised.
+- The iOS app on a device.
 - Shoutcast v1/v2 against a live DNAS. The byte layouts are unit-tested only.
 - TLS Icecast. The Apple path uses `Network.framework`; Linux tests are plain TCP, which is what Rocket Radio's DJ ports use.
 - Docker images. Docker is not installed here. The same Icecast and Liquidsoap packages were installed with apt and used for the tests above. `docker compose up --build` is the path on a Mac.
