@@ -1,0 +1,256 @@
+import Foundation
+import StreamingCore
+
+/// obs-websocket v5 client. OBS 28 and later speak this on 127.0.0.1:4455.
+/// Reconnects back off from 1 second to 15 so a quit OBS does not spin.
+final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
+    var onStatus: ((OBSConnectionStatus) -> Void)?
+    var onCommand: ((OBSLinkCommand) -> Void)?
+    var onLog: ((String) -> Void)?
+
+    private var settings = OBSSyncSettings.default
+    private var password = ""
+    private var link = OBSLinkController()
+    private var session: URLSession?
+    private var task: URLSessionWebSocketTask?
+    private var wantRunning = false
+    private var identified = false
+    private var sentAuthentication = false
+    private var failures = 0
+    private var loggedAuthFailure = false
+    private var loggedDisconnect = false
+    private var socketGeneration = 0
+    private var generationByTask: [ObjectIdentifier: Int] = [:]
+    private var retryItem: DispatchWorkItem?
+    private var status: OBSConnectionStatus = .disabled
+    /// nil until Butter's Connect/Disconnect asks OBS to move, while the socket is still down.
+    private var pendingControl: Bool?
+
+    var followedOutputIsActive: Bool { link.followedIsActive }
+
+    func apply(settings: OBSSyncSettings, password: String) {
+        let endpointChanged = settings.host != self.settings.host
+            || settings.port != self.settings.port
+            || settings.enabled != self.settings.enabled
+            || password != self.password
+        self.settings = settings
+        self.password = password
+        if let command = link.setFollow(settings.follow) {
+            onCommand?(command)
+        }
+        guard settings.enabled else {
+            if status != .disabled || task != nil || wantRunning {
+                stop()
+            }
+            return
+        }
+        if endpointChanged || task == nil {
+            failures = 0
+            loggedAuthFailure = false
+            loggedDisconnect = false
+            openSocket()
+        }
+    }
+
+    func noteSilenceDisconnect() {
+        link.noteSilenceDisconnect()
+    }
+
+    func noteUserDisconnect() {
+        link.noteUserDisconnect()
+    }
+
+    func noteUserConnect() {
+        link.noteUserConnect()
+    }
+
+    func startOutput() {
+        pendingControl = true
+        guard settings.enabled, identified else { return }
+        send(OBSMessages.controlRequest(follow: settings.follow, start: true))
+    }
+
+    func stopOutput() {
+        pendingControl = false
+        guard settings.enabled, identified else { return }
+        send(OBSMessages.controlRequest(follow: settings.follow, start: false))
+    }
+
+    func stop() {
+        wantRunning = false
+        pendingControl = nil
+        cancelRetry()
+        invalidateSocket()
+        sentAuthentication = false
+        setStatus(.disabled)
+    }
+
+    private func openSocket() {
+        cancelRetry()
+        invalidateSocket()
+        guard let url = OBSEndpoint.webSocketURL(host: settings.host, port: settings.port) else {
+            wantRunning = false
+            setStatus(.disconnected)
+            onLog?("OBS address \(settings.host):\(settings.port) is not a websocket URL.")
+            return
+        }
+        wantRunning = true
+        identified = false
+        sentAuthentication = false
+        setStatus(.connecting)
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        let task = session.webSocketTask(with: url)
+        self.session = session
+        self.task = task
+        generationByTask[ObjectIdentifier(task)] = socketGeneration
+        task.resume()
+        receive(generation: socketGeneration)
+    }
+
+    private func invalidateSocket() {
+        socketGeneration &+= 1
+        let old = task
+        task = nil
+        if let old {
+            generationByTask[ObjectIdentifier(old)] = nil
+            old.cancel(with: .goingAway, reason: nil)
+        }
+        session?.invalidateAndCancel()
+        session = nil
+        identified = false
+    }
+
+    private func receive(generation: Int) {
+        task?.receive { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, generation == self.socketGeneration else { return }
+                switch result {
+                case .success(let message):
+                    let text: String?
+                    switch message {
+                    case .string(let value):
+                        text = value
+                    case .data(let data):
+                        text = String(data: data, encoding: .utf8)
+                    @unknown default:
+                        text = nil
+                    }
+                    if let text, let inbound = OBSParser.parse(text: text) {
+                        self.handle(inbound)
+                    }
+                    if generation == self.socketGeneration {
+                        self.receive(generation: generation)
+                    }
+                case .failure:
+                    self.handleClose(generation: generation)
+                }
+            }
+        }
+    }
+
+    private func handle(_ message: OBSInbound) {
+        switch message {
+        case .hello(let hello):
+            let authentication: String?
+            if let challenge = hello.authentication {
+                sentAuthentication = true
+                authentication = OBSAuthentication.string(password: password, salt: challenge.salt, challenge: challenge.challenge)
+            } else {
+                sentAuthentication = false
+                authentication = nil
+            }
+            send(OBSMessages.identify(authentication: authentication, rpcVersion: hello.rpcVersion))
+        case .identified:
+            identified = true
+            failures = 0
+            loggedAuthFailure = false
+            loggedDisconnect = false
+            setStatus(.connected)
+            send(OBSMessages.request(type: "GetStreamStatus", id: "stream-status"))
+            send(OBSMessages.request(type: "GetRecordStatus", id: "record-status"))
+            if let pendingControl {
+                send(OBSMessages.controlRequest(follow: settings.follow, start: pendingControl))
+                self.pendingControl = nil
+            }
+        case .event(let event):
+            guard event.output == .stream || event.output == .record else { return }
+            let active = OBSOutputState.resolvedActive(state: event.outputState, reported: event.outputActive)
+            emit(link.observe(OBSOutputObservation(output: event.output, active: active, state: event.outputState, origin: .event)))
+        case .response(let response):
+            guard response.result else { return }
+            let output = OBSOutputKind(requestType: response.requestType)
+            guard output == .stream || output == .record, let reported = response.outputActive else { return }
+            emit(link.observe(OBSOutputObservation(output: output, active: reported, state: nil, origin: .snapshot)))
+        case .other:
+            break
+        }
+    }
+
+    private func emit(_ command: OBSLinkCommand?) {
+        if let command {
+            onCommand?(command)
+        }
+    }
+
+    private func handleClose(generation: Int) {
+        guard generation == socketGeneration, wantRunning else { return }
+        let authProblem = sentAuthentication && !identified
+        invalidateSocket()
+        guard wantRunning else { return }
+        if authProblem {
+            setStatus(.authFailed)
+            if !loggedAuthFailure {
+                loggedAuthFailure = true
+                onLog?("OBS authentication failed. Check the password under Tools → WebSocket Server Settings. Butter will retry every 15 seconds.")
+            }
+            schedule(OBSReconnectSchedule.authFailureDelay)
+        } else {
+            failures += 1
+            setStatus(.disconnected)
+            if !loggedDisconnect {
+                loggedDisconnect = true
+                onLog?("OBS websocket closed. Butter will retry, backing off from 1 second up to 15.")
+            }
+            schedule(OBSReconnectSchedule.delay(afterFailures: failures))
+        }
+    }
+
+    private func schedule(_ delay: TimeInterval) {
+        cancelRetry()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.wantRunning else { return }
+            self.openSocket()
+        }
+        retryItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func cancelRetry() {
+        retryItem?.cancel()
+        retryItem = nil
+    }
+
+    private func send(_ text: String) {
+        task?.send(.string(text)) { _ in }
+    }
+
+    private func setStatus(_ status: OBSConnectionStatus) {
+        guard status != self.status else { return }
+        self.status = status
+        onStatus?(status)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+        reason: Data?
+    ) {
+        let id = ObjectIdentifier(webSocketTask)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let generation = self.generationByTask[id] else { return }
+            self.generationByTask[id] = nil
+            self.handleClose(generation: generation)
+        }
+    }
+}

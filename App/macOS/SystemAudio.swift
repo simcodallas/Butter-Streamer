@@ -1,14 +1,61 @@
 import AVFoundation
+import CoreGraphics
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
-/// Captures other apps' audio with ScreenCaptureKit (macOS 13+). This needs Screen Recording
-/// permission. BlackHole or Loopback remains the fallback when permission is denied.
+struct AudioAppChoice: Identifiable, Hashable {
+    var bundleID: String
+    var name: String
+    var id: String { bundleID }
+}
+
+enum ScreenAudioCatalog {
+    static var authorized: Bool { CGPreflightScreenCaptureAccess() }
+
+    @discardableResult
+    static func requestAccess() -> Bool { CGRequestScreenCaptureAccess() }
+
+    static let deniedMessage = "Screen Recording permission is off, so Butter cannot capture system audio or another app. Allow Butter Streamer in System Settings → Privacy & Security → Screen & System Audio Recording (macOS 13 and 14 call this Screen Recording), then quit and reopen Butter."
+
+    static func describe(_ error: Error) -> String {
+        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        let lower = text.lowercased()
+        if lower.contains("permission") || lower.contains("declined") || lower.contains("not authorized") || lower.contains("tcc") || lower.contains("3801") {
+            return deniedMessage
+        }
+        return text
+    }
+
+    static func applications() async throws -> [AudioAppChoice] {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let own = Bundle.main.bundleIdentifier
+        var seen = Set<String>()
+        return content.applications.compactMap { app -> AudioAppChoice? in
+            let bundle = app.bundleIdentifier
+            let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !bundle.isEmpty, !name.isEmpty, bundle != own, seen.insert(bundle).inserted else { return nil }
+            return AudioAppChoice(bundleID: bundle, name: name)
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// Captures system audio, or one application's audio, with ScreenCaptureKit (macOS 13+).
+/// No virtual audio driver. Screen Recording permission is required.
 final class SystemAudioCapture: NSObject, AudioCapturing, SCStreamOutput, SCStreamDelegate {
+    enum Target {
+        case system
+        case application(bundleID: String, name: String)
+    }
+
     private var stream: SCStream?
     private var onPCM: (([Float], Int, Double) -> Void)?
+    private let target: Target
     var onFailure: ((Error) -> Void)?
+
+    init(target: Target = .system) {
+        self.target = target
+    }
 
     func start(onPCM: @escaping ([Float], Int, Double) -> Void) throws {
         self.onPCM = onPCM
@@ -30,11 +77,23 @@ final class SystemAudioCapture: NSObject, AudioCapturing, SCStreamOutput, SCStre
     }
 
     private func attach() async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
-            throw StreamCaptureError("No display is available for system-audio capture.")
+        guard ScreenAudioCatalog.authorized else {
+            throw StreamCaptureError(ScreenAudioCatalog.deniedMessage)
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let display = content.displays.first else {
+            throw StreamCaptureError("No display is available for audio capture.")
+        }
+        let filter: SCContentFilter
+        switch target {
+        case .system:
+            filter = SCContentFilter(display: display, excludingWindows: [])
+        case .application(let bundleID, let name):
+            guard let app = content.applications.first(where: { $0.bundleIdentifier == bundleID }) else {
+                throw StreamCaptureError("\(name) is not running, or ScreenCaptureKit cannot see it yet. Open it, then choose it again in Audio.")
+            }
+            filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        }
         let config = SCStreamConfiguration()
         config.capturesAudio = true
         if #available(macOS 14.2, *) {
@@ -136,8 +195,9 @@ final class SystemAudioCapture: NSObject, AudioCapturing, SCStreamOutput, SCStre
     }
 }
 
-struct StreamCaptureError: Error, CustomStringConvertible {
+struct StreamCaptureError: Error, CustomStringConvertible, LocalizedError {
     var message: String
     init(_ message: String) { self.message = message }
     var description: String { message }
+    var errorDescription: String? { message }
 }

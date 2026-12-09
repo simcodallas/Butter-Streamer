@@ -22,14 +22,22 @@ final class BroadcastModel: ObservableObject {
     @Published var devices: [CaptureDevice] = [CaptureDevice(id: "default", name: "System default")]
     @Published var statusMessage = ""
     @Published var passwordIsStored = false
+    @Published var obsStatus: OBSConnectionStatus = .disabled
+    @Published var obsPasswordDraft = ""
+    @Published var obsPasswordIsStored = false
+    #if os(macOS)
+    @Published var audioApps: [AudioAppChoice] = []
+    #endif
 
     let engine: BroadcastEngine
     private let secrets: SecretStore
+    private let obsClient = OBSSyncClient()
     private var timer: Timer?
     private var capture: AudioCapturing?
     private var booted = false
     private var lastScriptedSong = ""
     private var lastScriptPoll = Date.distantPast
+    private var lastCaptureKey: String?
 
     init() {
         let secrets = KeychainSecretStore()
@@ -48,8 +56,19 @@ final class BroadcastModel: ObservableObject {
         } catch {
             statusMessage = "Metadata API: \((error as? StreamIOError)?.message ?? error.localizedDescription)"
         }
+        obsClient.onStatus = { [weak self] status in
+            self?.obsStatus = status
+        }
+        obsClient.onLog = { [weak self] line in
+            self?.statusMessage = line
+        }
+        obsClient.onCommand = { [weak self] command in
+            self?.applyOBSCommand(command)
+        }
         refreshDevices()
+        refreshAudioApps()
         restartCapture()
+        refreshOBS()
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.poll()
@@ -59,25 +78,92 @@ final class BroadcastModel: ObservableObject {
     }
 
     func poll() {
+        let previous = snapshot.phase
         engine.tick()
-        snapshot = engine.snapshot()
+        let next = engine.snapshot()
+        if configuration.obs.enabled, case .live = previous, case .idle = next.phase, case .silence = next.lastDisconnect {
+            obsClient.noteSilenceDisconnect()
+            if obsClient.followedOutputIsActive {
+                statusMessage = "Disconnected for silence. OBS is still live, so Butter stays off until the next time you start in OBS."
+            } else {
+                statusMessage = "Disconnected for silence. Butter stays off until the next OBS start."
+            }
+        }
+        snapshot = next
         readNowPlayingScripts()
     }
 
     func persist() {
         SettingsFile.save(configuration)
         engine.updateConfiguration(configuration)
+        engine.setAutomaticStartBlocked(configuration.obs.enabled)
         restartCaptureIfModeChanged()
+        refreshOBS()
+    }
+
+    func refreshOBS() {
+        let password = secrets.password(account: OBSSyncSettings.passwordAccount) ?? ""
+        obsPasswordIsStored = !password.isEmpty
+        obsClient.apply(settings: configuration.obs, password: password)
+        engine.setAutomaticStartBlocked(configuration.obs.enabled)
+    }
+
+    func saveOBSPassword() {
+        let account = OBSSyncSettings.passwordAccount
+        if obsPasswordDraft.isEmpty {
+            statusMessage = obsPasswordIsStored
+                ? "Leave the field blank to keep the saved OBS password, or it is already empty."
+                : "No OBS password stored. That is right when WebSocket authentication is off."
+            refreshOBS()
+            return
+        }
+        try? secrets.setPassword(obsPasswordDraft, account: account)
+        obsPasswordDraft = ""
+        obsPasswordIsStored = true
+        statusMessage = "OBS password saved in the Keychain."
+        refreshOBS()
     }
 
     func toggleConnection() {
         persist()
         switch snapshot.phase {
         case .idle:
+            obsClient.noteUserConnect()
             engine.connect()
+            if configuration.obs.enabled && configuration.obs.controlOBS {
+                obsClient.startOutput()
+            }
         case .live, .connecting, .reconnectWaiting:
+            obsClient.noteUserDisconnect()
             engine.disconnect()
+            if configuration.obs.enabled && configuration.obs.controlOBS {
+                obsClient.stopOutput()
+            }
         }
+        engine.setAutomaticStartBlocked(configuration.obs.enabled)
+        snapshot = engine.snapshot()
+    }
+
+    private func applyOBSCommand(_ command: OBSLinkCommand) {
+        switch command {
+        case .connect:
+            statusMessage = "OBS went live. Connecting with \(configuration.selectedServer?.name ?? "the selected server")."
+            switch snapshot.phase {
+            case .idle, .reconnectWaiting:
+                engine.connect()
+            case .live, .connecting:
+                break
+            }
+        case .disconnect:
+            statusMessage = "OBS stopped. Disconnecting."
+            switch snapshot.phase {
+            case .idle:
+                break
+            case .live, .connecting, .reconnectWaiting:
+                engine.disconnect()
+            }
+        }
+        engine.setAutomaticStartBlocked(configuration.obs.enabled)
         snapshot = engine.snapshot()
     }
 
@@ -129,9 +215,44 @@ final class BroadcastModel: ObservableObject {
         #endif
     }
 
+    var obsStatusTitle: String {
+        switch obsStatus {
+        case .disabled: return "OBS sync off"
+        case .connecting: return "OBS: connecting"
+        case .connected: return "OBS: connected"
+        case .disconnected: return "OBS: disconnected"
+        case .authFailed: return "OBS: auth failed"
+        }
+    }
+
+    func refreshAudioApps() {
+        #if os(macOS)
+        let wantsCapture = configuration.audio.mode == .systemAudio || configuration.audio.mode == .applicationAudio
+        if !ScreenAudioCatalog.authorized {
+            guard wantsCapture else { return }
+            _ = ScreenAudioCatalog.requestAccess()
+        }
+        guard ScreenAudioCatalog.authorized else {
+            audioApps = []
+            if wantsCapture {
+                statusMessage = ScreenAudioCatalog.deniedMessage
+            }
+            return
+        }
+        Task { @MainActor in
+            do {
+                audioApps = try await ScreenAudioCatalog.applications()
+            } catch {
+                statusMessage = ScreenAudioCatalog.describe(error)
+            }
+        }
+        #endif
+    }
+
     func restartCapture() {
         capture?.stop()
         capture = nil
+        lastCaptureKey = captureKey
         let engine = self.engine
         let callback: ([Float], Int, Double) -> Void = { samples, channels, rate in
             engine.submitPCM(samples, channels: channels, sampleRate: rate)
@@ -142,21 +263,21 @@ final class BroadcastModel: ObservableObject {
             try? tone.start(onPCM: callback)
             capture = tone
             statusMessage = "Test tone is running. Use it to confirm the server before you open a microphone."
-        case .systemAudio:
+        case .systemAudio, .applicationAudio:
             #if os(macOS)
-            let system = SystemAudioCapture()
-            system.onFailure = { [weak self] error in
-                Task { @MainActor in
-                    self?.statusMessage = "System audio failed (\(error)). Grant Screen Recording, or install BlackHole / Loopback and pick that input device."
-                    self?.configuration.audio.mode = .device
-                    self?.restartCapture()
+            if configuration.audio.mode == .applicationAudio {
+                let bundle = configuration.audio.applicationBundleID ?? ""
+                let name = configuration.audio.applicationName ?? bundle
+                guard !bundle.isEmpty else {
+                    statusMessage = "Choose the application whose audio you want on the air."
+                    return
                 }
+                startScreenAudio(target: .application(bundleID: bundle, name: name), callback: callback)
+            } else {
+                startScreenAudio(target: .system, callback: callback)
             }
-            try? system.start(onPCM: callback)
-            capture = system
-            statusMessage = "Capturing system audio. macOS will ask for Screen Recording permission."
             #else
-            statusMessage = "System-audio capture is macOS only. On iPhone and iPad, pick the microphone or a USB interface."
+            statusMessage = "System audio and per-app capture are macOS only. On iPhone and iPad, pick the microphone or a USB interface."
             configuration.audio.mode = .device
             restartCapture()
             #endif
@@ -169,7 +290,7 @@ final class BroadcastModel: ObservableObject {
                 #endif
                 try device.start(onPCM: callback)
                 capture = device
-                if statusMessage.hasPrefix("Test tone") || statusMessage.hasPrefix("System audio") {
+                if statusMessage.hasPrefix("Test tone") || statusMessage.hasPrefix("Capturing") {
                     statusMessage = ""
                 }
             } catch {
@@ -178,15 +299,38 @@ final class BroadcastModel: ObservableObject {
         }
     }
 
-    private var lastCaptureMode: AudioInputMode?
-    private var lastDeviceID: String?
+    private var captureKey: String {
+        "\(configuration.audio.mode.rawValue)|\(configuration.audio.deviceID)|\(configuration.audio.applicationBundleID ?? "")"
+    }
+
     private func restartCaptureIfModeChanged() {
-        if lastCaptureMode != configuration.audio.mode || lastDeviceID != configuration.audio.deviceID {
-            lastCaptureMode = configuration.audio.mode
-            lastDeviceID = configuration.audio.deviceID
+        if lastCaptureKey != captureKey {
             restartCapture()
         }
     }
+
+    #if os(macOS)
+    private func startScreenAudio(target: SystemAudioCapture.Target, callback: @escaping ([Float], Int, Double) -> Void) {
+        if !ScreenAudioCatalog.authorized && !ScreenAudioCatalog.requestAccess() {
+            statusMessage = ScreenAudioCatalog.deniedMessage
+            return
+        }
+        let system = SystemAudioCapture(target: target)
+        system.onFailure = { [weak self] error in
+            Task { @MainActor in
+                self?.statusMessage = ScreenAudioCatalog.describe(error)
+            }
+        }
+        try? system.start(onPCM: callback)
+        capture = system
+        switch target {
+        case .system:
+            statusMessage = "Capturing system audio. macOS asks for Screen Recording permission the first time."
+        case .application(_, let name):
+            statusMessage = "Capturing \(name). macOS asks for Screen Recording permission the first time."
+        }
+    }
+    #endif
 
     func toggleRecording() {
         if snapshot.recording {

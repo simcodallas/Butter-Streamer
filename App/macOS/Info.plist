@@ -25,7 +25,7 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>Butter Streamer listens to the selected input so it can broadcast your station and watch for silence.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Butter Streamer can capture system audio to put other apps on the air. It does not record the screen.</string>
+    <string>Butter Streamer captures system audio or one app's audio (for example OBS or Music) to put it on the air. It does not record the screen.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Butter Streamer reads Now Playing from Music and Spotify when you turn that on.</string>
     <key>NSHighResolutionCapable</key>

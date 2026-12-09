@@ -228,6 +228,11 @@ public enum LevelMeter {
 }
 
 public enum Gain {
+    public static func decibels(linear: Double) -> Double {
+        guard linear.isFinite, linear > 0 else { return LevelMeter.floorDB }
+        return 20 * log10(linear)
+    }
+
     public static func apply(_ samples: [Float], linearGain: Float) -> [Float] {
         if linearGain == 1 { return samples }
         var out = samples

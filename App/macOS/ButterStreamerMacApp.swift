@@ -33,6 +33,12 @@ struct MenuBarPanel: View {
             Text(model.configuration.selectedServer?.name ?? "Butter Streamer")
                 .font(.headline)
             Text(model.phaseTitle).foregroundStyle(.secondary)
+            Text(model.obsStatusTitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(model.configuration.autoGain.enabled ? String(format: "Auto %+.1f dB", model.snapshot.appliedGainDB) : String(format: "Gain %+.1f dB", model.snapshot.appliedGainDB))
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
             if let remaining = model.snapshot.silenceCountdown {
                 Text("Silence \(model.silenceClock(remaining))")
                     .foregroundStyle(.orange)

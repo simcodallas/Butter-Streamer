@@ -108,6 +108,9 @@ public struct SessionController: Equatable, Sendable {
     /// Otherwise auto-start would immediately undo a manual disconnect.
     public private(set) var waitingForQuietBeforeAutoStart: Bool
     public private(set) var lastDisconnect: DisconnectReason?
+    /// While OBS sync is on, auto-start must not put the station back on the
+    /// air by itself. OBS start/stop (and the Connect button) are the paths.
+    public var automaticStartBlocked: Bool
 
     public init(config: SessionConfig = SessionConfig()) {
         self.config = config
@@ -118,6 +121,7 @@ public struct SessionController: Equatable, Sendable {
         self.lastLevelDBFS = -120
         self.waitingForQuietBeforeAutoStart = false
         self.lastDisconnect = nil
+        self.automaticStartBlocked = false
     }
 
     public mutating func applySettings(
@@ -225,6 +229,9 @@ public struct SessionController: Equatable, Sendable {
                 waitingForQuietBeforeAutoStart = false
                 autoStart.reset()
             }
+            return effects
+        }
+        if automaticStartBlocked {
             return effects
         }
         if case .idle = phase, autoStart.ingest(levelDBFS: level, at: time) {
