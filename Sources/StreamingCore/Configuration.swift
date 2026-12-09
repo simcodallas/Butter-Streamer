@@ -85,6 +85,8 @@ public struct ServerProfile: Equatable, Sendable, Codable, Identifiable {
 public enum AudioInputMode: String, Codable, Sendable {
     case device
     case systemAudio
+    /// One application's audio, via ScreenCaptureKit. macOS only.
+    case applicationAudio
     case testTone
 }
 
@@ -93,15 +95,28 @@ public struct AudioSettings: Equatable, Sendable, Codable {
     public var deviceID: String
     public var sampleRate: Double
     public var channels: Int
-    /// Linear multiplier. 1 is unity.
+    /// Linear multiplier. 1 is unity. Used when auto gain is off.
     public var inputGain: Double
+    /// Bundle id of the app captured when `mode` is `applicationAudio`.
+    public var applicationBundleID: String?
+    public var applicationName: String?
 
-    public init(mode: AudioInputMode = .device, deviceID: String = "default", sampleRate: Double = 44100, channels: Int = 2, inputGain: Double = 1) {
+    public init(
+        mode: AudioInputMode = .device,
+        deviceID: String = "default",
+        sampleRate: Double = 44100,
+        channels: Int = 2,
+        inputGain: Double = 1,
+        applicationBundleID: String? = nil,
+        applicationName: String? = nil
+    ) {
         self.mode = mode
         self.deviceID = deviceID
         self.sampleRate = sampleRate
         self.channels = channels
         self.inputGain = inputGain
+        self.applicationBundleID = applicationBundleID
+        self.applicationName = applicationName
     }
 }
 
@@ -196,8 +211,8 @@ public struct RecordingSettings: Equatable, Sendable, Codable {
     }
 }
 
-public struct AppConfiguration: Equatable, Sendable, Codable {
-    public static let currentVersion = 1
+public struct AppConfiguration: Equatable, Sendable {
+    public static let currentVersion = 2
 
     public var version: Int
     public var audio: AudioSettings
@@ -210,6 +225,8 @@ public struct AppConfiguration: Equatable, Sendable, Codable {
     public var silence: SilenceDisconnectSettings
     public var autoStart: SignalAutoStartSettings
     public var connection: ConnectionSettings
+    public var obs: OBSSyncSettings
+    public var autoGain: AutoGainSettings
 
     public init(
         version: Int = AppConfiguration.currentVersion,
@@ -228,7 +245,9 @@ public struct AppConfiguration: Equatable, Sendable, Codable {
         recording: RecordingSettings = RecordingSettings(),
         silence: SilenceDisconnectSettings = .default,
         autoStart: SignalAutoStartSettings = .default,
-        connection: ConnectionSettings = ConnectionSettings()
+        connection: ConnectionSettings = ConnectionSettings(),
+        obs: OBSSyncSettings = .default,
+        autoGain: AutoGainSettings = .default
     ) {
         self.version = version
         self.audio = audio
@@ -241,6 +260,8 @@ public struct AppConfiguration: Equatable, Sendable, Codable {
         self.silence = silence
         self.autoStart = autoStart
         self.connection = connection
+        self.obs = obs
+        self.autoGain = autoGain
     }
 
     public var selectedServer: ServerProfile? {
@@ -251,6 +272,48 @@ public struct AppConfiguration: Equatable, Sendable, Codable {
     }
 
     public func passwordAccount(for server: ServerProfile) -> String { server.secretAccount }
+}
+
+extension AppConfiguration: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case version, audio, encoder, servers, selectedServerID, streamInfo, metadata, recording, silence, autoStart, connection, obs, autoGain
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let fresh = AppConfiguration()
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? fresh.version
+        audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio) ?? fresh.audio
+        encoder = try container.decodeIfPresent(EncoderSettings.self, forKey: .encoder) ?? fresh.encoder
+        servers = try container.decodeIfPresent([ServerProfile].self, forKey: .servers) ?? fresh.servers
+        selectedServerID = try container.decodeIfPresent(UUID.self, forKey: .selectedServerID) ?? fresh.selectedServerID
+        streamInfo = try container.decodeIfPresent(StreamInfo.self, forKey: .streamInfo) ?? fresh.streamInfo
+        metadata = try container.decodeIfPresent(MetadataSettings.self, forKey: .metadata) ?? fresh.metadata
+        recording = try container.decodeIfPresent(RecordingSettings.self, forKey: .recording) ?? fresh.recording
+        silence = try container.decodeIfPresent(SilenceDisconnectSettings.self, forKey: .silence) ?? fresh.silence
+        autoStart = try container.decodeIfPresent(SignalAutoStartSettings.self, forKey: .autoStart) ?? fresh.autoStart
+        connection = try container.decodeIfPresent(ConnectionSettings.self, forKey: .connection) ?? fresh.connection
+        // v0.1 files have neither key. Missing means "off", not a decode failure.
+        obs = try container.decodeIfPresent(OBSSyncSettings.self, forKey: .obs) ?? .default
+        autoGain = try container.decodeIfPresent(AutoGainSettings.self, forKey: .autoGain) ?? .default
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try container.encode(audio, forKey: .audio)
+        try container.encode(self.encoder, forKey: .encoder)
+        try container.encode(servers, forKey: .servers)
+        try container.encodeIfPresent(selectedServerID, forKey: .selectedServerID)
+        try container.encode(streamInfo, forKey: .streamInfo)
+        try container.encode(metadata, forKey: .metadata)
+        try container.encode(recording, forKey: .recording)
+        try container.encode(silence, forKey: .silence)
+        try container.encode(autoStart, forKey: .autoStart)
+        try container.encode(connection, forKey: .connection)
+        try container.encode(obs, forKey: .obs)
+        try container.encode(autoGain, forKey: .autoGain)
+    }
 }
 
 public struct ExportedSettings: Equatable, Sendable, Codable {

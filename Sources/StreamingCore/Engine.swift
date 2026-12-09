@@ -21,6 +21,9 @@ public struct EngineSnapshot: Equatable, Sendable {
     public var recordingPath: String
     public var log: [String]
     public var lastDisconnect: DisconnectReason?
+    /// Smoothed auto-gain in dB, or the manual trim in dB when auto gain is off.
+    public var appliedGainDB: Double
+    public var autoGainEnabled: Bool
 
     public static let empty = EngineSnapshot(
         phase: .idle,
@@ -38,7 +41,9 @@ public struct EngineSnapshot: Equatable, Sendable {
         recording: false,
         recordingPath: "",
         log: [],
-        lastDisconnect: nil
+        lastDisconnect: nil,
+        appliedGainDB: 0,
+        autoGainEnabled: false
     )
 }
 
@@ -80,6 +85,8 @@ public final class BroadcastEngine {
     private var liveDJName = ""
     private var serverIsLive = false
     private var stationOnline = false
+    private var autoGain: AutoGainController
+    private var appliedGainDB: Double
 
     public init(configuration: AppConfiguration, secrets: SecretStore, dialer: TransportDialer = POSIXDialer()) {
         self.config = configuration
@@ -92,6 +99,8 @@ public final class BroadcastEngine {
         ))
         self.debouncer = MetadataDebouncer(minimumInterval: configuration.metadata.minimumIntervalSeconds)
         self.songPoller = SongFilePoller(path: configuration.metadata.watchFilePath, selection: configuration.metadata.watchFileSelection)
+        self.autoGain = AutoGainController(settings: configuration.autoGain)
+        self.appliedGainDB = configuration.autoGain.enabled ? 0 : Gain.decibels(linear: configuration.audio.inputGain)
     }
 
     public func snapshot() -> EngineSnapshot {
@@ -112,8 +121,24 @@ public final class BroadcastEngine {
             self.songPoller.path = configuration.metadata.watchFilePath
             self.songPoller.selection = configuration.metadata.watchFileSelection
             self.httpServer?.updateToken(configuration.metadata.httpToken)
+            let wasEnabled = self.autoGain.settings.enabled
+            if configuration.autoGain.enabled && !wasEnabled {
+                self.autoGain = AutoGainController(settings: configuration.autoGain)
+                self.appliedGainDB = 0
+            } else {
+                self.autoGain.settings = configuration.autoGain
+            }
+            if !configuration.autoGain.enabled {
+                self.appliedGainDB = Gain.decibels(linear: configuration.audio.inputGain)
+            }
             self.publish(at: Date().timeIntervalSince1970)
         }
+    }
+
+    /// OBS sync sets this so "auto-start when signal returns" cannot undo a
+    /// silence disconnect while OBS is still the thing that starts the show.
+    public func setAutomaticStartBlocked(_ blocked: Bool) {
+        queue.sync { session.automaticStartBlocked = blocked }
     }
 
     public func startBackgroundServices() throws {
@@ -182,10 +207,24 @@ public final class BroadcastEngine {
 
     public func submitPCM(_ samples: [Float], channels: Int, sampleRate: Double, at time: TimeInterval) {
         queue.async {
-            let gained = Gain.apply(samples, linearGain: Float(self.config.audio.inputGain))
-            let measured = LevelMeter.measure(interleaved: gained, channels: max(1, channels))
-            self.levels = measured
-            self.processPCM(gained, channels: max(1, channels), sampleRate: sampleRate, levels: measured, at: time)
+            let channelCount = max(1, channels)
+            if self.config.autoGain.enabled {
+                self.autoGain.settings = self.config.autoGain
+                // Silence listens to this block before the leveler. Auto gain can
+                // lift a noise floor above −50 dBFS; that must not cancel the timer.
+                let pre = LevelMeter.measure(interleaved: samples, channels: channelCount)
+                let processed = self.autoGain.process(interleaved: samples, channels: channelCount, sampleRate: sampleRate)
+                self.appliedGainDB = processed.appliedGainDB
+                let measured = LevelMeter.measure(interleaved: processed.samples, channels: channelCount)
+                self.levels = measured
+                self.processPCM(processed.samples, channels: channelCount, sampleRate: sampleRate, levels: measured, silenceDBFS: pre.controlDBFS, at: time)
+            } else {
+                let gained = Gain.apply(samples, linearGain: Float(self.config.audio.inputGain))
+                let measured = LevelMeter.measure(interleaved: gained, channels: channelCount)
+                self.levels = measured
+                self.appliedGainDB = Gain.decibels(linear: self.config.audio.inputGain)
+                self.processPCM(gained, channels: channelCount, sampleRate: sampleRate, levels: measured, silenceDBFS: measured.controlDBFS, at: time)
+            }
         }
     }
 
@@ -277,9 +316,9 @@ public final class BroadcastEngine {
         }
     }
 
-    private func processPCM(_ samples: [Float], channels: Int, sampleRate: Double, levels: StereoLevels, at time: TimeInterval) {
+    private func processPCM(_ samples: [Float], channels: Int, sampleRate: Double, levels: StereoLevels, silenceDBFS: Double, at time: TimeInterval) {
         self.levels = levels
-        apply(session.handle(.level(dbfs: levels.controlDBFS, at: time)), at: time)
+        apply(session.handle(.level(dbfs: silenceDBFS, at: time)), at: time)
         let live: Bool
         if case .live = session.phase { live = true } else { live = false }
         guard live || recordingActive else { return }
@@ -574,7 +613,9 @@ public final class BroadcastEngine {
             recording: recordingActive,
             recordingPath: recordingURL?.path ?? wavURL?.path ?? "",
             log: logLines,
-            lastDisconnect: session.lastDisconnect
+            lastDisconnect: session.lastDisconnect,
+            appliedGainDB: appliedGainDB,
+            autoGainEnabled: config.autoGain.enabled
         )
         stateLock.lock()
         published = snap

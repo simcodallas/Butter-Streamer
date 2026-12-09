@@ -1,6 +1,6 @@
 # Butter Streamer
 
-A native encoder and stream client for live internet radio. It puts a microphone, an audio interface, or (on macOS) system audio on an Icecast, Shoutcast, or AzuraCast live-DJ harbor, and it pushes song metadata in from the window, a watched text file, a small local HTTP API, or Now Playing on the Mac.
+A native encoder and stream client for live internet radio. Version 0.2.0. It puts a microphone, an audio interface, system audio, or (on macOS) one application's audio on an Icecast, Shoutcast, or AzuraCast live-DJ harbor. On the same Mac it can go live and drop when OBS Studio starts and stops streaming. It pushes song metadata in from the window, a watched text file, a small local HTTP API, or Now Playing on the Mac.
 
 The macOS app targets macOS 13 and later. The same SwiftUI screens target iPhone and iPad on iOS 16 and later. The streaming engine is a Swift package, `StreamingCore`, and that package builds and tests on Linux.
 
@@ -16,7 +16,7 @@ BUTT ([broadcast using this tool](https://danielnoethen.de/butt/)) is the featur
    - Terminal alternative: `xattr -dr com.apple.quarantine /Applications/ButterStreamer.app`.
 4. Permission prompts:
    - **Microphone**: macOS asks the first time Butter opens an input. Click **Allow**. If you clicked Don't Allow, turn it on in System Settings → Privacy & Security → Microphone.
-   - **Screen & System Audio Recording**: only when you choose system audio as the input. Allow it in System Settings → Privacy & Security → Screen Recording (macOS 15 calls it "Screen & System Audio Recording"), then quit and reopen Butter.
+   - **Screen & System Audio Recording**: when you choose system audio or a single app (OBS, Music, and so on) as the input. Allow it in System Settings → Privacy & Security → Screen Recording (macOS 15 calls it "Screen & System Audio Recording"), then quit and reopen Butter. Butter does not record the picture. No virtual audio driver is required.
    - **Automation** (Music / Spotify): only when Now Playing from those apps is turned on. Click **OK**.
    - **Incoming network connections**: only if the local metadata API is turned on and the firewall is enabled. Click **Allow**.
 5. Pick a station (Rocket Radio, Rocket Radio Latino, El Rancho de Dallas), enter the `studio` DJ password, save it, and press **Connect**. Use **Test tone** first if you want to check the server before going live.
@@ -64,6 +64,40 @@ The main window also polls `https://radio.myrocketradio.com/api/nowplaying/<shor
 This is on by default: 300 seconds at or below **−50 dBFS**. The main window shows an orange countdown while the input is that quiet. When the timer finishes, Butter disconnects and logs that auto-reconnect will not run, so Liquidsoap can fall back to AutoDJ.
 
 Auto-reconnect only runs after an unexpected drop (the socket died, a retryable HTTP error). It does **not** run after silence, after you press Disconnect, or after a 401/403/404. The only automatic way back on the air is **Auto-start when signal returns** (Signal section), which waits until audio is strictly above its threshold for the hold time. A manual disconnect while the board is still hot waits for the level to fall first, so the feature does not immediately undo the button.
+
+Silence is measured on the captured signal **before** auto gain. Auto gain can lift a quiet noise floor toward the target; that boosted audio is what the meters and the encoder see, and it must not cancel the silence timer.
+
+While **Follow OBS** is on, auto-start on signal does not run. If silence disconnects Butter and OBS is still live, Butter stays off until the next OBS start (you stop and start streaming in OBS again, or the next `StreamStateChanged` / `RecordStateChanged` start). A fresh look at "OBS is already streaming" does not undo the silence disconnect. Pressing Disconnect in Butter does the same: OBS staying live will not immediately reconnect you.
+
+## OBS Studio
+
+OBS 28 and later include obs-websocket v5. Butter and OBS run on the same Mac. No plugin and no extra library: Butter speaks the websocket itself.
+
+1. In OBS, open **Tools → WebSocket Server Settings**.
+2. Enable the WebSocket server.
+3. Leave the port at **4455**, or set the same port in Butter's OBS page.
+4. Set a password if you want one. In Butter, type it and press **Save OBS password to Keychain**. Leave it empty when OBS authentication is off. The password is not written into the settings file.
+5. On Butter's OBS page, turn on **Follow OBS**. The default is to follow **Streaming** (OBS's Start Streaming / Stop Streaming). You can follow **Recording**, or **Either**.
+6. The main window shows **OBS: connected**, **OBS: disconnected**, or **OBS: auth failed**. If the socket closes or OBS quits, Butter retries after 1, 2, 4, 8, then 15 seconds. It does not hammer the port. A bad password waits 15 seconds between tries and stays on **auth failed** until the password or the server changes.
+7. When the websocket connects, Butter reads the current stream and record status. If OBS is already live, Butter connects with the server profile selected in the window.
+8. Optional: **Also start and stop OBS from Butter**. Connect / Disconnect in Butter then sends Start Stream or Stop Stream (Start Record / Stop Record when Follow is Recording; Either controls streaming).
+
+Authentication is the v5 challenge: `Base64(SHA256(Base64(SHA256(password + salt)) + challenge))`.
+
+## Auto gain
+
+The Audio page has **Auto gain**. It moves a gain stage toward a target RMS, default **−16 dBFS** (in the neighborhood of −16 LUFS for typical speech and music; it is an RMS meter, not a BS.1770 loudness meter). The target and the maximum boost (default **+12 dB**) are adjustable.
+
+Gain comes down with a 0.15 s attack and comes up with a 2 s release, so a short pause does not pump. At or below −50 dBFS the gain freezes instead of winding all the way to the cap. A brick-wall limiter at **−1 dBFS** sits after the gain and before the encoder, so a boost cannot clip the codec. The applied gain is shown next to the meters (`Auto +3.2 dB`). With Auto gain off, the manual input-gain slider is the trim, and the meters show that fixed gain in dB.
+
+## Audio sources (Mac)
+
+- **Input device** — microphone or interface, same as before.
+- **System audio** — ScreenCaptureKit, everything playing on the Mac except Butter's own output on macOS 14.2 and later.
+- **Application** — ScreenCaptureKit of one running app (OBS, Music, a browser). Refresh the list after you open the app. If it is not running, Butter says so and does not pretend to capture it.
+- **Test tone** — 440 Hz, to check the server.
+
+The first time you pick system audio or an application, macOS shows the Screen Recording prompt. If you decline, the status line tells you to enable Butter Streamer under System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen. The source stays selected so the prompt is not replaced by a silent fallback to the microphone.
 
 ## Build on a Mac
 
@@ -170,7 +204,10 @@ On iOS the plist asks for the microphone, local network, and the `audio` backgro
 This workspace is Linux, without Xcode. Verified by `swift test` against real local processes:
 
 - Silence timer: threshold (including exactly −50 dBFS), countdown, non-finite samples, disable, zero duration, and one-shot firing.
-- Session policy: silence does not auto-reconnect; a dropped connection does; 401 does not; manual disconnect does not; auto-start works after silence and does not undo a manual disconnect while the level stays hot. The engine test drives that policy through a fake socket and checks it does not dial again.
+- Session policy: silence does not auto-reconnect; a dropped connection does; 401 does not; manual disconnect does not; auto-start works after silence and does not undo a manual disconnect while the level stays hot. With the OBS hold set, auto-start does not fire. The engine test drives that policy through a fake socket and checks it does not dial again.
+- obs-websocket v5: SHA-256, the password/salt/challenge authentication string, Hello / Identify / stream and record events / GetStreamStatus parsing, and the link policy (match an already-live OBS, do not restart after silence until the next start event, ignore a reconnect of OBS's own output, follow streaming or recording or either).
+- Auto gain and the brick-wall limiter: boost cap, cut toward the target, gate freeze, attack faster than release, ceiling, and an engine case where the meters sit above −50 dBFS after the boost while the silence countdown still runs on the pre-gain level. Manual gain is unchanged when auto gain is off.
+- A v0.1 settings file that has no OBS or auto-gain keys still loads.
 - Icecast 2.4.4 on `127.0.0.1:8000`: `PUT` and `SOURCE` both returned `HTTP/1.0 200 OK`, a LAME MP3 payload was accepted, and `/admin/metadata` returned `Metadata update successful`.
 - Liquidsoap 2.2.4 harbor on `127.0.0.1:18005` with mount `/`, `icy=true`, and DJ auth: `PUT` and `SOURCE` both returned 200 with `audio/mpeg` and the `ice-*` headers. `/admin/metadata?...&mount=%2F&song=...` returned `Updated metadatas for mount /`. A wrong password returned 401 and is marked non-retryable.
 - LAME produced an MP3 frame sync. Opus produced an `OggS` page when libopus was installed. ADTS header bits, Ogg CRC, ICY insertion, percent-encoding (UTF-8 and Latin-1), the metadata HTTP API, AzuraCast JSON fixtures captured from the public API, and a live read of `https://radio.myrocketradio.com/api/nowplaying/dfw_radio` (short code `dfw_radio`, public player URL, station name).
@@ -184,7 +221,8 @@ Verified on GitHub Actions macOS runners (latest stable Xcode):
 
 Not verified:
 
-- Live audio capture (microphone, audio interfaces, ScreenCaptureKit system audio), the permission prompts, Keychain, and AppleScript Now Playing on a real Mac. CI runners have no audio hardware and no person to answer prompts.
+- Live audio capture (microphone, audio interfaces, ScreenCaptureKit system audio, ScreenCaptureKit of a single app), the Screen Recording permission prompt, Keychain, and AppleScript Now Playing on a real Mac. CI runners have no audio hardware and no person to answer prompts.
+- A real OBS Studio process. The websocket messages and the start/stop policy are unit-tested. Nothing in this workspace opened port 4455 or clicked Start Streaming.
 - Streaming from the app itself to a server. The engine is tested against local Icecast and Liquidsoap on Linux; the app UI path to a real AzuraCast station has not been exercised.
 - The iOS app on a device.
 - Shoutcast v1/v2 against a live DNAS. The byte layouts are unit-tested only.
@@ -194,7 +232,7 @@ Not verified:
 
 ## Layout
 
-- `Sources/StreamingCore` — levels, silence and auto-start, reconnect policy, Icecast/Shoutcast/harbor wire formats, metadata, AzuraCast presets and now-playing parser, LAME/Opus encoders, recording names, the engine.
+- `Sources/StreamingCore` — levels, silence and auto-start, auto gain and limiter, reconnect policy, obs-websocket v5 messages and the OBS link policy, Icecast/Shoutcast/harbor wire formats, metadata, AzuraCast presets and now-playing parser, LAME/Opus encoders, recording names, the engine.
 - `App/Shared`, `App/macOS`, `App/iOS` — SwiftUI. `project.yml` is the XcodeGen spec.
 - `Tests/StreamingCoreTests` — unit tests, fixtures captured from the public now-playing API, and integration tests that skip when port 8000 or 18005 is closed.
 
@@ -202,5 +240,6 @@ Not verified:
 
 - Ogg Vorbis and FLAC encoders are not linked. WAV recording covers a lossless local copy. Opus works when libopus is installed, but the bitrate stays at libopus's default because the encoder control call is variadic and is not safe to make through `dlopen` on Apple silicon.
 - In-band ICY metadata is implemented and off by default. Turn it on only for Shoutcast, or for a server you know is reading `icy-metaint`. AzuraCast should use the harbor `/admin/metadata` path instead.
-- ScreenCaptureKit needs a logged-in Mac user and Screen Recording permission. BlackHole or Loopback is the documented fallback.
+- ScreenCaptureKit (system audio and per-app audio) needs a logged-in Mac user and Screen Recording permission. BlackHole or Loopback remains a fallback: install it and pick that input device. It is not required.
+- OBS sync needs OBS 28 or newer on the same Mac, with the built-in WebSocket server enabled. Butter does not ship an OBS plugin.
 - iOS MP3 depends on an embedded LAME build that this repo does not produce. Use AAC on iOS until that library is added.

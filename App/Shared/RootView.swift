@@ -6,7 +6,7 @@ import AppKit
 #endif
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live, audio, encoder, servers, stream, metadata, recording, signal
+    case live, audio, encoder, servers, stream, metadata, recording, signal, obs
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -18,6 +18,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .metadata: return "Metadata"
         case .recording: return "Recording"
         case .signal: return "Signal"
+        case .obs: return "OBS"
         }
     }
     var symbol: String {
@@ -30,6 +31,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .metadata: return "text.quote"
         case .recording: return "record.circle"
         case .signal: return "waveform.path"
+        case .obs: return "video"
         }
     }
 }
@@ -99,6 +101,9 @@ struct LiveDashboard: View {
             .tint(isLive ? .red : Color(red: 0.93, green: 0.68, blue: 0.18))
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.phaseTitle).font(.title3.weight(.semibold))
+                Text(model.obsStatusTitle)
+                    .font(.callout)
+                    .foregroundStyle(obsStatusColor)
                 Picker("Station", selection: serverSelection) {
                     ForEach(model.configuration.servers) { server in
                         Text(server.name).tag(server.id)
@@ -120,8 +125,32 @@ struct LiveDashboard: View {
 
     private var meters: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Level").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text(gainLabel)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
             meterRow("L", model.snapshot.levels.left)
             meterRow("R", model.snapshot.levels.right)
+        }
+    }
+
+    private var gainLabel: String {
+        let db = model.snapshot.appliedGainDB
+        if model.configuration.autoGain.enabled {
+            return String(format: "Auto %+.1f dB", db)
+        }
+        return String(format: "Gain %+.1f dB", db)
+    }
+
+    private var obsStatusColor: Color {
+        switch model.obsStatus {
+        case .connected: return .green
+        case .authFailed: return .red
+        case .disconnected, .connecting: return .orange
+        case .disabled: return .secondary
         }
     }
 
@@ -215,7 +244,7 @@ struct LiveDashboard: View {
                     .font(.caption.monospaced())
                     .frame(width: 80, alignment: .trailing)
             }
-            Text("When the input stays at or below the threshold, Butter disconnects and does not auto-reconnect. AzuraCast then lets AutoDJ take the stream back. Auto-start on signal, in Signal settings, is the only automatic way back on.")
+            Text("When the input stays at or below the threshold, Butter disconnects and does not auto-reconnect. AzuraCast then lets AutoDJ take the stream back. Silence is measured before auto gain, so a boosted noise floor does not keep the link up. If OBS sync is on and OBS is still live, Butter waits for the next OBS start instead of coming back by itself.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -308,6 +337,8 @@ struct SettingsPage: View {
                 recording
             case .signal:
                 signal
+            case .obs:
+                obs
             }
         }
         .formStyle(.grouped)
@@ -319,31 +350,127 @@ struct SettingsPage: View {
         Group {
             Picker("Source", selection: $model.configuration.audio.mode) {
                 Text("Input device").tag(AudioInputMode.device)
-                Text("System audio (macOS)").tag(AudioInputMode.systemAudio)
+                #if os(macOS)
+                Text("System audio").tag(AudioInputMode.systemAudio)
+                Text("Application").tag(AudioInputMode.applicationAudio)
+                #endif
                 Text("Test tone").tag(AudioInputMode.testTone)
             }
-            Picker("Device", selection: $model.configuration.audio.deviceID) {
-                ForEach(model.devices) { device in
-                    Text(device.name).tag(device.id)
+            #if os(macOS)
+            if model.configuration.audio.mode == .applicationAudio {
+                Picker("Application", selection: applicationSelection) {
+                    Text("Choose…").tag("")
+                    ForEach(model.audioApps) { app in
+                        Text(app.name).tag(app.bundleID)
+                    }
+                }
+                Button("Refresh applications") { model.refreshAudioApps() }
+            }
+            #endif
+            if model.configuration.audio.mode == .device {
+                Picker("Device", selection: $model.configuration.audio.deviceID) {
+                    ForEach(model.devices) { device in
+                        Text(device.name).tag(device.id)
+                    }
                 }
             }
             Picker("Channels", selection: $model.configuration.audio.channels) {
                 Text("Mono").tag(1)
                 Text("Stereo").tag(2)
             }
+            Toggle("Auto gain", isOn: $model.configuration.autoGain.enabled)
+            if model.configuration.autoGain.enabled {
+                HStack {
+                    Text("Target")
+                    Slider(value: $model.configuration.autoGain.targetDBFS, in: -24...(-8), step: 1)
+                    Text(String(format: "%.0f dBFS", model.configuration.autoGain.targetDBFS))
+                        .font(.caption.monospaced())
+                        .frame(width: 70, alignment: .trailing)
+                }
+                HStack {
+                    Text("Max boost")
+                    Slider(value: $model.configuration.autoGain.maxBoostDB, in: 0...24, step: 1)
+                    Text(String(format: "%.0f dB", model.configuration.autoGain.maxBoostDB))
+                        .font(.caption.monospaced())
+                        .frame(width: 70, alignment: .trailing)
+                }
+            }
             HStack {
                 Text("Input gain")
                 Slider(value: $model.configuration.audio.inputGain, in: 0...2)
+                    .disabled(model.configuration.autoGain.enabled)
                 Text(String(format: "%.2f", model.configuration.audio.inputGain)).monospacedDigit()
             }
-            Text("System audio uses ScreenCaptureKit and needs Screen Recording permission. If that is unavailable, install BlackHole or Loopback, send the apps you want on air into that device, and select it here.")
+            Text(audioCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .onChange(of: model.configuration.audio.mode) { _ in model.persist() }
+        .onAppear {
+            model.refreshDevices()
+            model.refreshAudioApps()
+        }
+        .onChange(of: model.configuration.audio.mode) { _ in
+            model.persist()
+            model.refreshAudioApps()
+        }
         .onChange(of: model.configuration.audio.deviceID) { _ in model.persist() }
         .onChange(of: model.configuration.audio.channels) { _ in model.persist() }
         .onChange(of: model.configuration.audio.inputGain) { _ in model.persist() }
+        .onChange(of: model.configuration.autoGain.enabled) { _ in model.persist() }
+        .onChange(of: model.configuration.autoGain.targetDBFS) { _ in model.persist() }
+        .onChange(of: model.configuration.autoGain.maxBoostDB) { _ in model.persist() }
+    }
+
+    #if os(macOS)
+    private var applicationSelection: Binding<String> {
+        Binding(
+            get: { model.configuration.audio.applicationBundleID ?? "" },
+            set: { newValue in
+                model.configuration.audio.applicationBundleID = newValue.isEmpty ? nil : newValue
+                model.configuration.audio.applicationName = model.audioApps.first { $0.bundleID == newValue }?.name
+                model.persist()
+            }
+        )
+    }
+    #endif
+
+    private var audioCaption: String {
+        var lines = [
+            "Auto gain eases the input toward the target (about −16 dBFS RMS, near −16 LUFS for typical program). Attack is 0.15 s, release is 2 s, and gain freezes below −50 dBFS so it does not pump. A limiter at −1 dBFS sits in front of the encoder. Silence detection uses the level before auto gain. Manual gain is the trim when Auto gain is off.",
+        ]
+        #if os(macOS)
+        lines.append("System audio and Application use ScreenCaptureKit. macOS asks for Screen Recording (System Settings → Privacy & Security → Screen & System Audio Recording). No virtual cable is required. BlackHole or Loopback still works if you pick that input device instead.")
+        #else
+        lines.append("System audio and per-app capture are on the Mac app. Here, use the microphone or a USB interface.")
+        #endif
+        return lines.joined(separator: " ")
+    }
+
+    private var obs: some View {
+        Group {
+            Toggle("Follow OBS", isOn: $model.configuration.obs.enabled)
+            TextField("Host", text: $model.configuration.obs.host)
+            Stepper("Port \(model.configuration.obs.port)", value: $model.configuration.obs.port, in: 1...65535)
+            SecureField("WebSocket password", text: $model.obsPasswordDraft)
+            Button("Save OBS password to Keychain") { model.saveOBSPassword() }
+            Text(model.obsPasswordIsStored ? "A password is in the Keychain for OBS." : "No OBS password stored. Leave it that way if authentication is off.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Picker("Follow", selection: $model.configuration.obs.follow) {
+                Text("Streaming").tag(OBSFollowTarget.streaming)
+                Text("Recording").tag(OBSFollowTarget.recording)
+                Text("Either").tag(OBSFollowTarget.either)
+            }
+            Toggle("Also start and stop OBS from Butter", isOn: $model.configuration.obs.controlOBS)
+            Text("In OBS: Tools → WebSocket Server Settings. Enable the server, set the port (4455 is the default), and set a password if you want one. Butter connects to \(model.configuration.obs.host):\(model.configuration.obs.port). Start Streaming in OBS connects the selected server profile. Stop Streaming disconnects. If silence disconnects Butter while OBS is still live, Butter waits for the next OBS start and does not jump back on. While Follow OBS is on, auto-start on signal stays out of the way. The optional toggle sends Start/Stop to OBS when you press Connect here; Either controls streaming.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .onChange(of: model.configuration.obs.enabled) { _ in model.persist() }
+        .onChange(of: model.configuration.obs.host) { _ in model.persist() }
+        .onChange(of: model.configuration.obs.port) { _ in model.persist() }
+        .onChange(of: model.configuration.obs.follow) { _ in model.persist() }
+        .onChange(of: model.configuration.obs.controlOBS) { _ in model.persist() }
     }
 
     private var encoder: some View {
@@ -524,7 +651,7 @@ struct SettingsPage: View {
                 TextField("dBFS", value: $model.configuration.silence.thresholdDBFS, format: .number)
                     .frame(width: 80)
             }
-            Text("Default is on, 300 seconds, −50 dBFS. The main window counts down while the input is quiet. Disconnecting for silence does not auto-reconnect.")
+            Text("Default is on, 300 seconds, −50 dBFS. The main window counts down while the input is quiet. Disconnecting for silence does not auto-reconnect. With OBS sync on, the next OBS start is what goes live again, and auto-start on signal does not run.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Toggle("Auto-reconnect after a drop", isOn: $model.configuration.connection.autoReconnect)
