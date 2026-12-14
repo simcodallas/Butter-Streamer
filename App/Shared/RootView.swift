@@ -42,8 +42,12 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(AppSection.allCases, selection: $section) { item in
-                Label(item.title, systemImage: item.symbol).tag(item)
+            // `id: \.self` tags each row with the AppSection itself. Without it, List tags
+            // Identifiable rows with their `id` (a String), which never matches the
+            // AppSection selection, so clicking a sidebar row did nothing on macOS.
+            List(AppSection.allCases, id: \.self, selection: $section) { item in
+                Label(item.title, systemImage: item.symbol)
+                    .tag(item)
             }
             .navigationTitle("Butter")
         } detail: {
