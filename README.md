@@ -1,6 +1,6 @@
 # Butter Streamer
 
-A native encoder and stream client for live internet radio. Version 0.2.0. It puts a microphone, an audio interface, system audio, or (on macOS) one application's audio on an Icecast, Shoutcast, or AzuraCast live-DJ harbor. On the same Mac it can go live and drop when OBS Studio starts and stops streaming. It pushes song metadata in from the window, a watched text file, a small local HTTP API, or Now Playing on the Mac.
+A native encoder and stream client for live internet radio. Version 0.2.1. It puts a microphone, an audio interface, system audio, or (on macOS) one application's audio on an Icecast, Shoutcast, or AzuraCast live-DJ harbor. On the same Mac it can go live and drop when OBS Studio starts and stops streaming. It pushes song metadata in from the window, a watched text file, a small local HTTP API, or Now Playing on the Mac.
 
 The macOS app targets macOS 13 and later. The same SwiftUI screens target iPhone and iPad on iOS 16 and later. The streaming engine is a Swift package, `StreamingCore`, and that package builds and tests on Linux.
 
