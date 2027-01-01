@@ -38,27 +38,109 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     @EnvironmentObject private var model: BroadcastModel
-    @State private var section: AppSection? = .live
+    @State private var section: AppSection = .live
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     var body: some View {
+        Group {
+            #if os(iOS)
+            if horizontalSizeClass == .compact {
+                // iPhone (and compact iPad): push the chosen page, with a back button to the list.
+                NavigationStack {
+                    SidebarRows(section: nil) { item in
+                        NavigationLink(value: item) {
+                            SidebarLabel(item: item, selected: false)
+                        }
+                    }
+                    .navigationTitle("Butter")
+                    .navigationDestination(for: AppSection.self) { item in
+                        DetailPage(section: item)
+                    }
+                }
+            } else {
+                splitView
+            }
+            #else
+            splitView
+            #endif
+        }
+        .onAppear { model.boot() }
+    }
+
+    /// Sidebar rows are plain buttons that set `section` directly. This does not use
+    /// List selection, which on the Mac did not respond to clicks on the rows.
+    private var splitView: some View {
         NavigationSplitView {
-            // `id: \.self` tags each row with the AppSection itself. Without it, List tags
-            // Identifiable rows with their `id` (a String), which never matches the
-            // AppSection selection, so clicking a sidebar row did nothing on macOS.
-            List(AppSection.allCases, id: \.self, selection: $section) { item in
-                Label(item.title, systemImage: item.symbol)
-                    .tag(item)
+            SidebarRows(section: section) { item in
+                Button {
+                    section = item
+                } label: {
+                    SidebarLabel(item: item, selected: section == item)
+                }
+                .buttonStyle(.plain)
             }
             .navigationTitle("Butter")
         } detail: {
-            switch section ?? .live {
-            case .live:
-                LiveDashboard()
-            default:
-                SettingsPage(section: section ?? .audio)
-            }
+            DetailPage(section: section)
         }
-        .onAppear { model.boot() }
+    }
+}
+
+/// The sidebar's rows. `section` is the highlighted row, or nil when rows are links (iPhone).
+private struct SidebarRows<Row: View>: View {
+    var section: AppSection?
+    @ViewBuilder var row: (AppSection) -> Row
+
+    var body: some View {
+        // Plain rows in a scroll view, not a List: nothing here depends on List selection.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(AppSection.allCases) { item in
+                    row(item)
+                        .background(background(for: item))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+        }
+    }
+
+    @ViewBuilder
+    private func background(for item: AppSection) -> some View {
+        if section == item {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.accentColor.opacity(0.25))
+        } else {
+            Color.clear
+        }
+    }
+}
+
+private struct SidebarLabel: View {
+    var item: AppSection
+    var selected: Bool
+
+    var body: some View {
+        Label(item.title, systemImage: item.symbol)
+            .fontWeight(selected ? .semibold : .regular)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct DetailPage: View {
+    var section: AppSection
+
+    var body: some View {
+        switch section {
+        case .live:
+            LiveDashboard()
+        default:
+            SettingsPage(section: section)
+        }
     }
 }
 
