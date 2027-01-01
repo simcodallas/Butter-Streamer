@@ -9,7 +9,9 @@ struct ButterStreamerMacApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .environmentObject(model.meters)
                 .frame(minWidth: 920, minHeight: 680)
+                .task { model.boot() }
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -17,6 +19,7 @@ struct ButterStreamerMacApp: App {
         MenuBarExtra {
             MenuBarPanel()
                 .environmentObject(model)
+                .environmentObject(model.meters)
         } label: {
             Image(systemName: "dot.radiowaves.left.and.right")
         }
@@ -36,13 +39,7 @@ struct MenuBarPanel: View {
             Text(model.obsStatusTitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(model.configuration.autoGain.enabled ? String(format: "Auto %+.1f dB", model.snapshot.appliedGainDB) : String(format: "Gain %+.1f dB", model.snapshot.appliedGainDB))
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-            if let remaining = model.snapshot.silenceCountdown {
-                Text("Silence \(model.silenceClock(remaining))")
-                    .foregroundStyle(.orange)
-            }
+            MenuBarMeters()
             Text(model.snapshot.currentSong.isEmpty ? "No metadata yet" : model.snapshot.currentSong)
                 .lineLimit(2)
             HStack {
@@ -61,5 +58,21 @@ struct MenuBarPanel: View {
         .padding(12)
         .frame(width: 280)
         .onAppear { model.boot() }
+    }
+}
+
+/// Gain and silence countdown in the menu bar panel. Observes only the meter model.
+private struct MenuBarMeters: View {
+    @EnvironmentObject private var model: BroadcastModel
+    @EnvironmentObject private var meters: MeterModel
+
+    var body: some View {
+        Text(model.configuration.autoGain.enabled ? String(format: "Auto %+.1f dB", meters.appliedGainDB) : String(format: "Gain %+.1f dB", meters.appliedGainDB))
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+        if let remaining = meters.silenceCountdown {
+            Text("Silence \(model.silenceClock(remaining))")
+                .foregroundStyle(.orange)
+        }
     }
 }

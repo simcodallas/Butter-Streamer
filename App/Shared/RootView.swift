@@ -37,7 +37,9 @@ enum AppSection: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
-    @EnvironmentObject private var model: BroadcastModel
+    // RootView does not observe BroadcastModel. The model is passed down through the
+    // environment, and only the pages that show its data observe it. boot() runs from
+    // the app's .task, so the sidebar is not redrawn by model updates.
     @State private var section: AppSection = .live
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -66,7 +68,6 @@ struct RootView: View {
             splitView
             #endif
         }
-        .onAppear { model.boot() }
     }
 
     /// Sidebar rows are plain buttons that set `section` directly. This does not use
@@ -151,17 +152,9 @@ struct LiveDashboard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header
-                if let remaining = model.snapshot.silenceCountdown {
-                    Text("Silence detected — disconnecting in \(model.silenceClock(remaining)) so AutoDJ can resume")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(Color.orange.opacity(0.9))
-                        .foregroundStyle(.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                meters
-                statusRow
+                SilenceBanner()
+                MetersView()
+                StatusRow()
                 nowPlaying
                 metadata
                 silenceControls
@@ -209,27 +202,6 @@ struct LiveDashboard: View {
         }
     }
 
-    private var meters: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Level").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text(gainLabel)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            meterRow("L", model.snapshot.levels.left)
-            meterRow("R", model.snapshot.levels.right)
-        }
-    }
-
-    private var gainLabel: String {
-        let db = model.snapshot.appliedGainDB
-        if model.configuration.autoGain.enabled {
-            return String(format: "Auto %+.1f dB", db)
-        }
-        return String(format: "Gain %+.1f dB", db)
-    }
 
     private var obsStatusColor: Color {
         switch model.obsStatus {
@@ -240,33 +212,6 @@ struct LiveDashboard: View {
         }
     }
 
-    private func meterRow(_ name: String, _ channel: ChannelLevels) -> some View {
-        HStack {
-            Text(name).font(.caption.monospaced()).frame(width: 16)
-            VUMeter(db: channel.rmsDBFS)
-            Text(String(format: "%5.0f", channel.rmsDBFS))
-                .font(.caption.monospaced())
-                .frame(width: 48, alignment: .trailing)
-        }
-    }
-
-    private var statusRow: some View {
-        HStack {
-            stat("Time", model.connectedTimeText)
-            stat("Sent", byteText(model.snapshot.bytesSent))
-            stat("Bitrate", "\(model.configuration.encoder.bitrate) kbps")
-            stat("Listeners", model.snapshot.listeners.map(String.init) ?? "—")
-            stat("Codec", model.configuration.encoder.codec.rawValue.uppercased())
-        }
-    }
-
-    private func stat(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.body.monospaced())
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 
     private var nowPlaying: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -369,6 +314,87 @@ struct LiveDashboard: View {
         case .live: return "Disconnect"
         case .reconnectWaiting: return "Cancel retry"
         }
+    }
+
+}
+
+/// Silence countdown banner. Observes only the meter model, which updates once a second while counting down.
+private struct SilenceBanner: View {
+    @EnvironmentObject private var model: BroadcastModel
+    @EnvironmentObject private var meters: MeterModel
+
+    var body: some View {
+        if let remaining = meters.silenceCountdown {
+            Text("Silence detected — disconnecting in \(model.silenceClock(remaining)) so AutoDJ can resume")
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(Color.orange.opacity(0.9))
+                .foregroundStyle(.black)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+    }
+}
+
+/// Level meters and the applied gain. Observes the meter model.
+private struct MetersView: View {
+    @EnvironmentObject private var model: BroadcastModel
+    @EnvironmentObject private var meters: MeterModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Level").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text(gainLabel)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            meterRow("L", meters.levels.left)
+            meterRow("R", meters.levels.right)
+        }
+    }
+
+    private var gainLabel: String {
+        let db = meters.appliedGainDB
+        if model.configuration.autoGain.enabled {
+            return String(format: "Auto %+.1f dB", db)
+        }
+        return String(format: "Gain %+.1f dB", db)
+    }
+
+    private func meterRow(_ name: String, _ channel: ChannelLevels) -> some View {
+        HStack {
+            Text(name).font(.caption.monospaced()).frame(width: 16)
+            VUMeter(db: channel.rmsDBFS)
+            Text(String(format: "%5.0f", channel.rmsDBFS))
+                .font(.caption.monospaced())
+                .frame(width: 48, alignment: .trailing)
+        }
+    }
+}
+
+/// Time and bytes sent come from the meter model; bitrate, listeners and codec from the main model.
+private struct StatusRow: View {
+    @EnvironmentObject private var model: BroadcastModel
+    @EnvironmentObject private var meters: MeterModel
+
+    var body: some View {
+        HStack {
+            stat("Time", meters.connectedTimeText)
+            stat("Sent", byteText(meters.bytesSent))
+            stat("Bitrate", "\(model.configuration.encoder.bitrate) kbps")
+            stat("Listeners", model.snapshot.listeners.map(String.init) ?? "—")
+            stat("Codec", model.configuration.encoder.codec.rawValue.uppercased())
+        }
+    }
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.body.monospaced())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func byteText(_ n: Int64) -> String {
