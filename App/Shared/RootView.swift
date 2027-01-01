@@ -476,6 +476,7 @@ struct SettingsPage: View {
                 obs
             case .presets:
                 EmptyView()
+            }
         }
         .formStyle(.grouped)
         .navigationTitle(section.title)

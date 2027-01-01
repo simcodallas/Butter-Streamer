@@ -65,6 +65,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO ENABLE_HARDENED_RUNTIME=NO ONLY_ACTIVE_ARCH=NO \
             build | tee xcodebuild-macos.log | grep -E '(error|warning: unre|BUILD)' || true
           test -d DerivedData/Build/Products/Release/ButterStreamer.app
+          grep -q 'BUILD SUCCEEDED' xcodebuild-macos.log
       - name: Build the iOS app (Simulator, unsigned)
         run: |
           set -o pipefail
