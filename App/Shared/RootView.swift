@@ -6,7 +6,7 @@ import AppKit
 #endif
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live, audio, encoder, servers, stream, metadata, recording, signal, obs
+    case live, audio, encoder, servers, stream, metadata, recording, signal, obs, presets
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -19,6 +19,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .recording: return "Recording"
         case .signal: return "Signal"
         case .obs: return "OBS"
+        case .presets: return "Presets"
         }
     }
     var symbol: String {
@@ -32,6 +33,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .recording: return "record.circle"
         case .signal: return "waveform.path"
         case .obs: return "video"
+        case .presets: return "slider.horizontal.3"
         }
     }
 }
@@ -41,6 +43,7 @@ struct RootView: View {
     // environment, and only the pages that show its data observe it. boot() runs from
     // the app's .task, so the sidebar is not redrawn by model updates.
     @State private var section: AppSection = .live
+    @ObservedObject private var nav = AppNavigation.shared
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -68,6 +71,10 @@ struct RootView: View {
             splitView
             #endif
         }
+        .onChange(of: nav.navigationRequest) { _ in
+            if let requested = nav.requestedSection { section = requested }
+        }
+        .modifier(AppPresentation())
     }
 
     /// Sidebar rows are plain buttons that set `section` directly. This does not use
@@ -139,6 +146,8 @@ private struct DetailPage: View {
         switch section {
         case .live:
             LiveDashboard()
+        case .presets:
+            PresetsPage()
         default:
             SettingsPage(section: section)
         }
@@ -151,6 +160,7 @@ struct LiveDashboard: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                AuthenticationFailureBanner()
                 header
                 SilenceBanner()
                 MetersView()
@@ -464,7 +474,8 @@ struct SettingsPage: View {
                 signal
             case .obs:
                 obs
-            }
+            case .presets:
+                EmptyView()
         }
         .formStyle(.grouped)
         .navigationTitle(section.title)
@@ -473,6 +484,7 @@ struct SettingsPage: View {
 
     private var audio: some View {
         Group {
+            Button("Setup & Permissions…") { AppNavigation.shared.showSetup = true }
             Picker("Source", selection: $model.configuration.audio.mode) {
                 Text("Input device").tag(AudioInputMode.device)
                 #if os(macOS)
@@ -578,12 +590,12 @@ struct SettingsPage: View {
 
     private var obs: some View {
         Group {
+            Button("Setup & Permissions…") { AppNavigation.shared.showSetup = true }
+            OBSDetectionControls()
             Toggle("Follow OBS", isOn: $model.configuration.obs.enabled)
             TextField("Host", text: $model.configuration.obs.host)
                 .editableControl()
-            Stepper(value: $model.configuration.obs.port, in: 1...65535) {
-                Text(verbatim: "Port \(model.configuration.obs.port)").editableControl()
-            }
+            PortField(value: $model.configuration.obs.port)
             SecureField("WebSocket password", text: $model.obsPasswordDraft)
                 .editableControl()
             Button("Save OBS password to Keychain") { model.saveOBSPassword() }
@@ -653,8 +665,10 @@ struct SettingsPage: View {
                 }
             }
             Section("Password") {
+                AuthenticationFailureBanner()
                 SecureField("DJ or source password", text: $model.passwordDraft)
                     .editableControl()
+                    .modifier(PasswordFieldFocus())
                 SecureField("Icecast admin password (metadata)", text: $model.adminPasswordDraft)
                     .editableControl()
                 Button("Save to Keychain") { model.savePasswords() }
@@ -684,9 +698,7 @@ struct SettingsPage: View {
             }
             TextField("Host", text: binding.host)
                 .editableControl()
-            Stepper(value: binding.port, in: 1...65535) {
-                Text(verbatim: "Port \(binding.port.wrappedValue)").editableControl()
-            }
+            PortField(value: binding.port)
             TextField("Mount", text: binding.mount)
                 .editableControl()
             TextField("Username", text: binding.username)
@@ -753,9 +765,7 @@ struct SettingsPage: View {
             Toggle("HTTP API", isOn: $model.configuration.metadata.httpEnabled)
             TextField("Bind host", text: $model.configuration.metadata.httpBindHost)
                 .editableControl()
-            Stepper(value: $model.configuration.metadata.httpPort, in: 1024...65535) {
-                Text(verbatim: "Port \(model.configuration.metadata.httpPort)").editableControl()
-            }
+            PortField(value: $model.configuration.metadata.httpPort, minimum: 1024)
             TextField("Bearer token (empty = open on localhost)", text: $model.configuration.metadata.httpToken)
                 .editableControl()
             Toggle("Watch a song file", isOn: $model.configuration.metadata.watchFileEnabled)
@@ -954,7 +964,7 @@ struct OBSAudioControls: View {
                 Button("Turn off OBS monitoring") { model.turnOffOBSMonitoring() }
                     .disabled(model.obsAudioBusy || model.obsMonitoredInputs.isEmpty)
             }
-            Text("Use OBS audio sets every unmuted audio source in OBS to Monitor and Output, then captures the OBS app. You must be able to hear OBS's monitoring on this Mac: in OBS, open Settings → Audio → Advanced and set Monitoring Device to the output you listen on.")
+            Text("Use OBS audio sets unmuted microphones, mixers and audio capture sources in OBS to Monitor and Output, then captures the OBS app. You must be able to hear OBS's monitoring on this Mac: in OBS, open Settings → Audio → Advanced and set Monitoring Device to the output you listen on.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("Warning: if OBS also captures desktop or system audio (for example macOS Screen Capture with audio, or a Desktop Audio source), monitoring can create an echo loop. In that case, mute that source in OBS, or use System audio instead.")

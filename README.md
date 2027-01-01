@@ -6,11 +6,18 @@ The macOS app targets macOS 13 and later. The same SwiftUI screens target iPhone
 
 BUTT ([broadcast using this tool](https://danielnoethen.de/butt/)) is the feature reference. Its code is GPL and is not copied here.
 
+## Easy install
+1. **Download** the [latest Butter Streamer DMG](https://github.com/simcodallas/Butter-Streamer/releases/latest) and open it.
+2. **Drag ButterStreamer onto Applications**, then open Butter Streamer from your Applications folder.
+3. **If macOS warns you the first time**, dismiss the warning and go to **System Settings → Privacy & Security**. Scroll down and click **Open Anyway** next to ButterStreamer. The app is self-signed, not signed with an Apple Developer ID or notarized, so macOS still shows this warning.
+4. **Follow the setup checklist** to allow Screen & System Audio Recording. If macOS asks, click **Quit & Reopen**. You can return to the checklist from the **Help** menu or from the Audio and OBS pages.
+5. **Load the Rocket Radio preset** with **Use Rocket Radio preset** in the checklist, or go to **Presets → Rocket Radio → Load**. If someone sent you a preset, click **Import preset…**, double-click the file, or drag it onto the app. Then enter your DJ password and click **Save to Keychain**.
+
 ## Download and first run (Mac)
 
 1. Download `ButterStreamer-macOS.dmg` (or `ButterStreamer-macOS.zip`) from the [latest release](https://github.com/simcodallas/Butter-Streamer/releases/latest).
 2. DMG: open it and drag **ButterStreamer** onto **Applications**. Zip: double-click it and move `ButterStreamer.app` to `/Applications`.
-3. The app is **ad-hoc signed, not notarized**, so macOS blocks the first launch with "Apple could not verify…" or "unidentified developer". Open it once in one of these ways:
+3. The app is **self-signed, not notarized**, so macOS blocks the first launch with "Apple could not verify…" or "unidentified developer". Open it once in one of these ways:
    - In Finder, **right-click (or Control-click) ButterStreamer → Open**, then click **Open** in the dialog. (macOS 13–14.)
    - Or try to open it normally, then go to **System Settings → Privacy & Security**, scroll to the message about ButterStreamer, click **Open Anyway**, confirm with your password, and click **Open**. On macOS 15 and later this is the only way.
    - Terminal alternative: `xattr -dr com.apple.quarantine /Applications/ButterStreamer.app`.
@@ -25,7 +32,7 @@ MP3 (LAME) and Opus libraries are bundled inside the app, so Homebrew is not nee
 
 ## macOS says the app is damaged or malware / can't be opened
 
-macOS Gatekeeper may warn that ButterStreamer is malware, is damaged, or can't be opened because Apple can't check it. This happens because the app isn't signed with an Apple Developer ID and isn't notarized by Apple (it only has an ad-hoc signature). Use either of the fixes below only if you downloaded ButterStreamer from the [official GitHub releases](https://github.com/simcodallas/Butter-Streamer/releases) and trust that copy.
+macOS Gatekeeper may warn that ButterStreamer is malware, is damaged, or can't be opened because Apple can't check it. This happens because the app isn't signed with an Apple Developer ID and isn't notarized by Apple (it uses a self-signed certificate). Use either of the fixes below only if you downloaded ButterStreamer from the [official GitHub releases](https://github.com/simcodallas/Butter-Streamer/releases) and trust that copy.
 
 **Fix 1: System Settings (macOS 13, 14, and 15)**
 
@@ -44,6 +51,16 @@ xattr -dr com.apple.quarantine /Applications/ButterStreamer.app
 ```
 
 This removes the download quarantine flag from ButterStreamer only. Then open the app again.
+
+## Presets
+On the **Presets** page, save your current configuration under a name, then load, rename, or delete it. The built-in **Rocket Radio** preset restores the three Rocket Radio stations and their default ports, selects System audio, and follows OBS streaming. It keeps your current silence settings and saved passwords.
+
+**Export…** creates a `.butterpreset` JSON file. Passwords are left out unless you check **Include passwords**; that file then contains readable passwords, so share it privately. To import, use **Import preset…**, double-click a preset file, or drag it onto Butter Streamer. Imported passwords are saved in the Keychain. Disconnect before loading a preset.
+
+## Setup and permissions
+The setup checklist opens on first launch. Reopen it from **Help → Setup & Permissions…**, the Butter Streamer app menu, or the Audio and OBS pages. If OBS has saved WebSocket settings, Butter asks **Use OBS's saved connection?** before reading them. If a station rejects your password, the error links to the password field.
+
+Official builds use the same signing certificate across updates, so macOS permissions and Keychain access should carry over from one update to the next. Moving from 0.2.3 or an earlier ad-hoc build may require allowing permissions and saving your password one more time.
 
 ## Rocket Radio
 
@@ -101,7 +118,7 @@ OBS 28 and later include obs-websocket v5. Butter and OBS run on the same Mac. N
 4. Set a password if you want one. In Butter, type it and press **Save OBS password to Keychain**. Leave it empty when OBS authentication is off. The password is not written into the settings file.
 5. **Follow OBS** is on by default on a fresh install, following **Streaming** (OBS's Start Streaming / Stop Streaming). You can follow **Recording**, or **Either**, or turn it off. Saved settings from earlier versions keep whatever they had.
 6. The main window shows **OBS: connected**, **Waiting for OBS**, or **OBS: auth failed**. While OBS is closed, Butter stays idle and shows **Waiting for OBS**.
-7. **Use OBS audio** (on the OBS page and the Audio page) sets every unmuted audio source in OBS to **Monitor and Output**, then captures the OBS app. Muted sources are skipped. The line under the button reports how many sources changed. **Turn off OBS monitoring** puts the sources Butter changed back to **Monitor Off**. In OBS, **Settings → Audio → Advanced → Monitoring Device** must be the output you listen on, or you will not hear the monitored sound and Butter will not capture it. If OBS also captures desktop or system audio (macOS Screen Capture with audio, or a Desktop Audio source), monitoring can create an echo loop: mute that source in OBS, or use **System audio** in Butter instead. If OBS is not connected, or it rejected the password, the button explains what to fix and changes nothing.
+7. **Use OBS audio** (on the OBS page and the Audio page) sets unmuted microphones, mixers and audio capture sources in OBS to **Monitor and Output**, then captures the OBS app. Browser sources, media sources and other non-capture sources are skipped unless they are the only audio in OBS. Muted sources are skipped. The line under the button reports how many sources changed. **Turn off OBS monitoring** puts the sources Butter changed back to **Monitor Off**. In OBS, **Settings → Audio → Advanced → Monitoring Device** must be the output you listen on, or you will not hear the monitored sound and Butter will not capture it. If OBS also captures desktop or system audio (macOS Screen Capture with audio, or a Desktop Audio source), monitoring can create an echo loop: mute that source in OBS, or use **System audio** in Butter instead. If OBS is not connected, or it rejected the password, the button explains what to fix and changes nothing.
 8. If the socket closes or OBS quits, Butter retries after 1, 2, 4, 8, then 15 seconds. It does not hammer the port. A bad password waits 15 seconds between tries and stays on **auth failed** until the password or the server changes.
 9. When the websocket connects, Butter reads the current stream and record status. If OBS is already live, Butter connects with the server profile selected in the window.
 10. Optional: **Also start and stop OBS from Butter**. Connect / Disconnect in Butter then sends Start Stream or Stop Stream (Start Record / Stop Record when Follow is Recording; Either controls streaming).
@@ -143,7 +160,7 @@ open ButterStreamer.xcodeproj
 
 `swift test` runs the engine tests. On a Mac without a local Icecast, the integration tests skip; everything else still runs. LAME and Opus are loaded with `dlopen`, first from `Contents/Frameworks` inside the app bundle, then from `/opt/homebrew/lib` or `/usr/local/lib`.
 
-To build the same self-contained app the release uses (universal, ad-hoc signed, codecs bundled):
+To build the same self-contained app the release uses (universal, codecs bundled; local builds are ad-hoc signed unless a signing identity is set):
 
 ```bash
 bash scripts/build-codecs-macos.sh codecs          # LAME 3.100 + Opus 1.5.2, arm64 + x86_64, macOS 13+
@@ -214,7 +231,7 @@ Export from the Servers page writes JSON. Passwords stay in the Keychain unless 
 Direct distribution (Developer ID, notarized) is the build that matches this app:
 
 - Hardened Runtime is on in `project.yml`. The entitlements allow microphone input, Apple Events (Music/Spotify), plus incoming and outgoing network, so a notarized build can capture audio and run the local metadata API.
-- The GitHub release build is **ad-hoc signed with Hardened Runtime off** (`ENABLE_HARDENED_RUNTIME=NO`). Hardened Runtime's library validation would refuse to `dlopen` ad-hoc signed codec dylibs, and notarization needs a Developer ID anyway. A Developer ID build should sign the bundled dylibs with the same Team ID and keep Hardened Runtime on.
+- The GitHub release build is **signed with a long-lived self-signed certificate, with Hardened Runtime off** (`ENABLE_HARDENED_RUNTIME=NO`). Hardened Runtime's library validation would refuse to `dlopen` codec dylibs without a Developer ID, and notarization needs a Developer ID anyway. A Developer ID build should sign the bundled dylibs with the same Team ID and keep Hardened Runtime on.
 - The Mac target is **not** sandboxed. Sandboxing fights ScreenCaptureKit, a user-chosen recordings folder, and a localhost server on a port you pick. If you turn the sandbox on, you will also need user-selected file access and you should expect system-audio capture to get harder.
 - `scripts/package-macos.sh` already puts `libmp3lame.0.dylib` and `libopus.0.dylib` inside `Contents/Frameworks`. For Developer ID, sign them with the same Team ID. See `THIRD_PARTY_NOTICES.md` for the LGPL.
 - Notarize with `notarytool` after signing. The microphone prompt comes from `NSMicrophoneUsageDescription`. System audio additionally needs Screen Recording (`NSScreenCaptureUsageDescription`). Music and Spotify need Automation (`NSAppleEventsUsageDescription`).
@@ -267,3 +284,6 @@ Not verified:
 - ScreenCaptureKit (system audio and per-app audio) needs a logged-in Mac user and Screen Recording permission. BlackHole or Loopback remains a fallback: install it and pick that input device. It is not required.
 - OBS sync needs OBS 28 or newer on the same Mac, with the built-in WebSocket server enabled. Butter does not ship an OBS plugin.
 - iOS MP3 depends on an embedded LAME build that this repo does not produce. Use AAC on iOS until that library is added.
+
+### Signing in CI
+Official builds read `BUTTER_SIGNING_P12` (a base64-encoded PKCS#12) and `BUTTER_SIGNING_PASSWORD` from GitHub Actions secrets. CI imports the certificate into a temporary keychain. When those secrets are unavailable, as in forks, the build falls back to ad-hoc signing.

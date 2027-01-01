@@ -515,3 +515,19 @@ public enum OBSAudioInputs {
         }
     }
 }
+
+extension OBSAudioInputs {
+    /// Microphones, mixers, audio interfaces, and capture of desktop or application audio.
+    public static func isAudioCapture(_ input: OBSInputInfo) -> Bool {
+        let captures: Set<String> = [
+            "coreaudio_input_capture", "coreaudio_output_capture", "coreaudio_sck",
+            "audio_input_capture", "audio_output_capture",
+            "wasapi_input_capture", "wasapi_output_capture", "wasapi_process_output_capture",
+            "pulse_input_capture", "pulse_output_capture", "alsa_input_capture",
+            "jack_output_capture", "sck_audio_capture", "screen_capture",
+            "pipewire-screen-capture-source", "pipewire-window-capture-source",
+            "pipewire-desktop-capture-source", "asio_input_capture",
+        ]
+        return captures.contains(input.unversionedKind) || captures.contains(input.kind)
+    }
+}

@@ -83,8 +83,40 @@ jobs:
       - name: Build LAME and Opus (universal, macOS 13+)
         if: steps.codecs.outputs.cache-hit != 'true'
         run: bash scripts/build-codecs-macos.sh codecs
-      - name: Package (bundle codecs, ad-hoc sign, zip, dmg)
+      - name: Import signing certificate
+        env:
+          BUTTER_SIGNING_P12: ${{ secrets.BUTTER_SIGNING_P12 }}
+          BUTTER_SIGNING_PASSWORD: ${{ secrets.BUTTER_SIGNING_PASSWORD }}
+        run: bash scripts/ci-signing-keychain.sh setup
+      - name: Package (bundle codecs, sign, zip, dmg)
         run: bash scripts/package-macos.sh DerivedData/Build/Products/Release/ButterStreamer.app release-out codecs
+      - name: Verify stable signing requirement
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          SECOND="$RUNNER_TEMP/second-build"
+          mkdir -p "$SECOND"
+          ditto DerivedData/Build/Products/Release/ButterStreamer.app "$SECOND/ButterStreamer.app"
+          # Change a copy so the second package has different content and a different signature.
+          printf 'second build\n' > "$SECOND/ButterStreamer.app/Contents/Resources/signing-check.txt"
+          bash scripts/package-macos.sh "$SECOND/ButterStreamer.app" "$SECOND/out" codecs
+          cat release-out/designated-requirement.txt "$SECOND/out/designated-requirement.txt"
+          diff -u release-out/designated-requirement.txt "$SECOND/out/designated-requirement.txt"
+          if [ -n "${BUTTER_SIGNING_IDENTITY:-}" ]; then
+            grep -q 'certificate leaf' release-out/designated-requirement.txt
+            if grep -q 'cdhash' release-out/designated-requirement.txt; then
+              echo "ERROR: designated requirement depends on the build hash." >&2
+              exit 1
+            fi
+            REQ="$(sed 's/^.*designated => //' release-out/designated-requirement.txt)"
+            codesign --verify --strict "-R=$REQ" "$SECOND/out/ButterStreamer.app"
+          else
+            echo "Ad-hoc fallback used; stable certificate check skipped."
+          fi
+          rm -rf "$SECOND"
+      - name: Remove temporary signing keychain
+        if: always()
+        run: bash scripts/ci-signing-keychain.sh cleanup
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4

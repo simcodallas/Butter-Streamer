@@ -24,6 +24,7 @@ public struct EngineSnapshot: Equatable, Sendable {
     /// Smoothed auto-gain in dB, or the manual trim in dB when auto gain is off.
     public var appliedGainDB: Double
     public var autoGainEnabled: Bool
+    public var authenticationFailure: AuthenticationFailure?
     /// Level measured before auto gain or manual input gain.
     public var inputLevels: StereoLevels = .silence
 
@@ -56,6 +57,7 @@ public final class BroadcastEngine {
     private let statsQueue = DispatchQueue(label: "butter.stats")
     private let stateLock = NSLock()
     private var config: AppConfiguration
+    private var authenticationFailure: AuthenticationFailure?
     private let secrets: SecretStore
     private let dialer: TransportDialer
     private var session: SessionController
@@ -265,6 +267,7 @@ public final class BroadcastEngine {
     }
 
     private func performConnect(at time: TimeInterval) {
+        authenticationFailure = nil
         guard let server = config.selectedServer else {
             apply(session.handle(.connectionFailed(at: time, message: "No server selected", retryable: false)), at: time)
             return
@@ -298,12 +301,26 @@ public final class BroadcastEngine {
                 startRecordingOnQueue(at: time)
             }
         } catch let rejected as StreamRejected {
+            if rejected.status.code == 401 {
+                let failure = AuthenticationFailure(serverID: server.id, station: server.name, passwordUnreadable: stored.isEmpty)
+                authenticationFailure = failure
+            }
             appendLog(time, "Rejected: \(rejected.description)")
-            apply(session.handle(.connectionFailed(at: time, message: rejected.description, retryable: rejected.retryable)), at: time)
+            let message = authenticationFailure?.message ?? rejected.description
+            apply(session.handle(.connectionFailed(at: time, message: message, retryable: rejected.retryable)), at: time)
         } catch {
             let message = (error as? StreamIOError)?.message ?? String(describing: error)
             appendLog(time, "Connect failed: \(message)")
             apply(session.handle(.connectionFailed(at: time, message: message, retryable: true)), at: time)
+        }
+    }
+
+    public func clearAuthenticationFailure() {
+        queue.sync {
+            authenticationFailure = nil
+            stateLock.lock()
+            published.authenticationFailure = nil
+            stateLock.unlock()
         }
     }
 
@@ -621,6 +638,7 @@ public final class BroadcastEngine {
             lastDisconnect: session.lastDisconnect,
             appliedGainDB: appliedGainDB,
             autoGainEnabled: config.autoGain.enabled,
+            authenticationFailure: authenticationFailure,
             inputLevels: inputLevels
         )
         stateLock.lock()
