@@ -19,6 +19,7 @@ protocol AudioCapturing: AnyObject {
 @MainActor
 final class MeterModel: ObservableObject {
     @Published private(set) var levels: StereoLevels = .silence
+    @Published private(set) var inputLevels: StereoLevels = .silence
     @Published private(set) var appliedGainDB: Double = 0
     @Published private(set) var bytesSent: Int64 = 0
     @Published private(set) var silenceCountdown: TimeInterval?
@@ -29,8 +30,10 @@ final class MeterModel: ObservableObject {
     private var lastLevelUpdate = Date.distantPast
 
     func update(from snapshot: EngineSnapshot, now: Date = Date()) {
-        if snapshot.levels != levels, now.timeIntervalSince(lastLevelUpdate) >= Self.minimumInterval {
-            levels = snapshot.levels
+        if (snapshot.levels != levels || snapshot.inputLevels != inputLevels),
+           now.timeIntervalSince(lastLevelUpdate) >= Self.minimumInterval {
+            if snapshot.levels != levels { levels = snapshot.levels }
+            if snapshot.inputLevels != inputLevels { inputLevels = snapshot.inputLevels }
             lastLevelUpdate = now
         }
         if snapshot.appliedGainDB != appliedGainDB { appliedGainDB = snapshot.appliedGainDB }
@@ -55,6 +58,8 @@ extension EngineSnapshot {
         var b = other
         a.levels = .silence
         b.levels = .silence
+        a.inputLevels = .silence
+        b.inputLevels = .silence
         a.appliedGainDB = 0
         b.appliedGainDB = 0
         a.bytesSent = 0

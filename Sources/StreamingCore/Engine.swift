@@ -24,6 +24,8 @@ public struct EngineSnapshot: Equatable, Sendable {
     /// Smoothed auto-gain in dB, or the manual trim in dB when auto gain is off.
     public var appliedGainDB: Double
     public var autoGainEnabled: Bool
+    /// Level measured before auto gain or manual input gain.
+    public var inputLevels: StereoLevels = .silence
 
     public static let empty = EngineSnapshot(
         phase: .idle,
@@ -65,6 +67,7 @@ public final class BroadcastEngine {
     private var httpServer: MetadataHTTPServer?
     private var published: EngineSnapshot = .empty
     private var levels: StereoLevels = .silence
+    private var inputLevels: StereoLevels = .silence
     private var logLines: [String] = []
     private var history: [String] = []
     private var currentSong = ""
@@ -214,11 +217,13 @@ public final class BroadcastEngine {
                 // lift a noise floor above −50 dBFS; that must not cancel the timer.
                 let pre = LevelMeter.measure(interleaved: samples, channels: channelCount)
                 let processed = self.autoGain.process(interleaved: samples, channels: channelCount, sampleRate: sampleRate)
+                self.inputLevels = pre
                 self.appliedGainDB = processed.appliedGainDB
                 let measured = LevelMeter.measure(interleaved: processed.samples, channels: channelCount)
                 self.levels = measured
                 self.processPCM(processed.samples, channels: channelCount, sampleRate: sampleRate, levels: measured, silenceDBFS: pre.controlDBFS, at: time)
             } else {
+                self.inputLevels = LevelMeter.measure(interleaved: samples, channels: channelCount)
                 let gained = Gain.apply(samples, linearGain: Float(self.config.audio.inputGain))
                 let measured = LevelMeter.measure(interleaved: gained, channels: channelCount)
                 self.levels = measured
@@ -615,7 +620,8 @@ public final class BroadcastEngine {
             log: logLines,
             lastDisconnect: session.lastDisconnect,
             appliedGainDB: appliedGainDB,
-            autoGainEnabled: config.autoGain.enabled
+            autoGainEnabled: config.autoGain.enabled,
+            inputLevels: inputLevels
         )
         stateLock.lock()
         published = snap

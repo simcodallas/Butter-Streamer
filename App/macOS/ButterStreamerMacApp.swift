@@ -44,6 +44,7 @@ struct MenuBarPanel: View {
                 .lineLimit(2)
             HStack {
                 TextField("Artist - Title", text: $draft)
+                    .editableControl()
                 Button("Update") {
                     model.metadataDraft = draft
                     model.pushMetadata()
