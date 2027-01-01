@@ -263,7 +263,7 @@ struct LiveDashboard: View {
                 Text("Duration")
                 Slider(value: $model.configuration.silence.durationSeconds, in: 5...3600, step: 5)
                     .onChange(of: model.configuration.silence.durationSeconds) { _ in model.persist() }
-                Text("\(Int(model.configuration.silence.durationSeconds))s (\(Int(model.configuration.silence.durationSeconds / 60)) min)")
+                Text(verbatim: "\(Int(model.configuration.silence.durationSeconds))s (\(Int(model.configuration.silence.durationSeconds / 60)) min)")
                     .font(.caption.monospaced())
                     .frame(width: 110, alignment: .trailing)
             }
@@ -562,7 +562,9 @@ struct SettingsPage: View {
         Group {
             Toggle("Follow OBS", isOn: $model.configuration.obs.enabled)
             TextField("Host", text: $model.configuration.obs.host)
-            Stepper("Port \(model.configuration.obs.port)", value: $model.configuration.obs.port, in: 1...65535)
+            Stepper(value: $model.configuration.obs.port, in: 1...65535) {
+                Text(verbatim: "Port \(model.configuration.obs.port)")
+            }
             SecureField("WebSocket password", text: $model.obsPasswordDraft)
             Button("Save OBS password to Keychain") { model.saveOBSPassword() }
             Text(model.obsPasswordIsStored ? "A password is in the Keychain for OBS." : "No OBS password stored. Leave it that way if authentication is off.")
@@ -574,7 +576,7 @@ struct SettingsPage: View {
                 Text("Either").tag(OBSFollowTarget.either)
             }
             Toggle("Also start and stop OBS from Butter", isOn: $model.configuration.obs.controlOBS)
-            Text("In OBS: Tools → WebSocket Server Settings. Enable the server, set the port (4455 is the default), and set a password if you want one. Butter connects to \(model.configuration.obs.host):\(model.configuration.obs.port). Start Streaming in OBS connects the selected server profile. Stop Streaming disconnects. If silence disconnects Butter while OBS is still live, Butter waits for the next OBS start and does not jump back on. While Follow OBS is on, auto-start on signal stays out of the way. The optional toggle sends Start/Stop to OBS when you press Connect here; Either controls streaming.")
+            Text(verbatim: "In OBS: Tools → WebSocket Server Settings. Enable the server, set the port (4455 is the default), and set a password if you want one. Butter connects to \(model.configuration.obs.host):\(model.configuration.obs.port). Start Streaming in OBS connects the selected server profile. Stop Streaming disconnects. If silence disconnects Butter while OBS is still live, Butter waits for the next OBS start and does not jump back on. While Follow OBS is on, auto-start on signal stays out of the way. The optional toggle sends Start/Stop to OBS when you press Connect here; Either controls streaming.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -592,7 +594,9 @@ struct SettingsPage: View {
                     Text(codec.rawValue.uppercased()).tag(codec)
                 }
             }
-            Stepper("Bitrate \(model.configuration.encoder.bitrate) kbps", value: $model.configuration.encoder.bitrate, in: 32...320, step: 16)
+            Stepper(value: $model.configuration.encoder.bitrate, in: 32...320, step: 16) {
+                Text(verbatim: "Bitrate \(model.configuration.encoder.bitrate) kbps")
+            }
             Picker("Sample rate", selection: $model.configuration.encoder.sampleRate) {
                 Text("44100").tag(44100)
                 Text("48000").tag(48000)
@@ -602,7 +606,9 @@ struct SettingsPage: View {
                 Text("Mono").tag(1)
                 Text("Stereo").tag(2)
             }
-            Stepper("LAME quality \(model.configuration.encoder.quality) (0 best)", value: $model.configuration.encoder.quality, in: 0...9)
+            Stepper(value: $model.configuration.encoder.quality, in: 0...9) {
+                Text(verbatim: "LAME quality \(model.configuration.encoder.quality) (0 best)")
+            }
             Toggle("In-band ICY metadata (MP3)", isOn: $model.configuration.encoder.inBandMetadata)
             Text("MP3 uses LAME (libmp3lame). AAC uses AudioToolbox on Mac and iOS and is sent as ADTS. Opus uses libopus when it is installed; its bitrate stays at the library default. Vorbis and FLAC encoding are not linked — record WAV for a lossless copy.")
                 .font(.caption)
@@ -651,7 +657,9 @@ struct SettingsPage: View {
                 Text("Shoutcast v2").tag(ServerKind.shoutcastV2)
             }
             TextField("Host", text: binding.host)
-            Stepper("Port \(binding.port.wrappedValue)", value: binding.port, in: 1...65535)
+            Stepper(value: binding.port, in: 1...65535) {
+                Text(verbatim: "Port \(binding.port.wrappedValue)")
+            }
             TextField("Mount", text: binding.mount)
             TextField("Username", text: binding.username)
             Toggle("TLS", isOn: binding.useTLS)
@@ -660,7 +668,9 @@ struct SettingsPage: View {
                 Text("SOURCE").tag(SourceMethod.source)
             }
             if binding.kind.wrappedValue == .shoutcastV2 {
-                Stepper("Stream ID \(binding.sid.wrappedValue)", value: binding.sid, in: 1...20)
+                Stepper(value: binding.sid, in: 1...20) {
+                    Text(verbatim: "Stream ID \(binding.sid.wrappedValue)")
+                }
             }
             Picker("Metadata login", selection: binding.metaAuth) {
                 Text("DJ / source user").tag(MetadataAuthMode.sourceCredentials)
@@ -699,10 +709,14 @@ struct SettingsPage: View {
                 Text("UTF-8").tag(MetadataCharacterEncoding.utf8)
                 Text("Latin-1").tag(MetadataCharacterEncoding.latin1)
             }
-            Stepper("Minimum interval \(Int(model.configuration.metadata.minimumIntervalSeconds))s", value: $model.configuration.metadata.minimumIntervalSeconds, in: 0...60)
+            Stepper(value: $model.configuration.metadata.minimumIntervalSeconds, in: 0...60) {
+                Text(verbatim: "Minimum interval \(Int(model.configuration.metadata.minimumIntervalSeconds))s")
+            }
             Toggle("HTTP API", isOn: $model.configuration.metadata.httpEnabled)
             TextField("Bind host", text: $model.configuration.metadata.httpBindHost)
-            Stepper("Port \(model.configuration.metadata.httpPort)", value: $model.configuration.metadata.httpPort, in: 1024...65535)
+            Stepper(value: $model.configuration.metadata.httpPort, in: 1024...65535) {
+                Text(verbatim: "Port \(model.configuration.metadata.httpPort)")
+            }
             TextField("Bearer token (empty = open on localhost)", text: $model.configuration.metadata.httpToken)
             Toggle("Watch a song file", isOn: $model.configuration.metadata.watchFileEnabled)
             TextField("Song file path", text: $model.configuration.metadata.watchFilePath)
@@ -736,7 +750,9 @@ struct SettingsPage: View {
                 Text("WAV").tag(RecordingFormat.wav)
                 Text("Both").tag(RecordingFormat.both)
             }
-            Stepper("Split every \(Int(model.configuration.recording.splitSeconds))s (0 = off)", value: $model.configuration.recording.splitSeconds, in: 0...86400, step: 60)
+            Stepper(value: $model.configuration.recording.splitSeconds, in: 0...86400, step: 60) {
+                Text(verbatim: "Split every \(Int(model.configuration.recording.splitSeconds))s (0 = off)")
+            }
             Text("Tokens: {station} {date} {time} {year} {month} {day} {hour} {minute} {second} {codec} {bitrate} and %Y %m %d %H %M %S.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -755,24 +771,28 @@ struct SettingsPage: View {
             Toggle("Silence disconnect", isOn: $model.configuration.silence.enabled)
             HStack {
                 Text("Silence duration (seconds)")
-                TextField("Seconds", value: $model.configuration.silence.durationSeconds, format: .number)
+                TextField("Seconds", value: $model.configuration.silence.durationSeconds, format: FloatingPointFormatStyle<Double>.number.grouping(.never))
                     .frame(width: 80)
             }
             HStack {
                 Text("Silence threshold (dBFS)")
-                TextField("dBFS", value: $model.configuration.silence.thresholdDBFS, format: .number)
+                TextField("dBFS", value: $model.configuration.silence.thresholdDBFS, format: FloatingPointFormatStyle<Double>.number.grouping(.never))
                     .frame(width: 80)
             }
             Text("Default is on, 300 seconds, −50 dBFS. The main window counts down while the input is quiet. Disconnecting for silence does not auto-reconnect. With OBS sync on, the next OBS start is what goes live again, and auto-start on signal does not run.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Toggle("Auto-reconnect after a drop", isOn: $model.configuration.connection.autoReconnect)
-            Stepper("Retry every \(Int(model.configuration.connection.reconnectIntervalSeconds))s", value: $model.configuration.connection.reconnectIntervalSeconds, in: 1...120)
+            Stepper(value: $model.configuration.connection.reconnectIntervalSeconds, in: 1...120) {
+                Text(verbatim: "Retry every \(Int(model.configuration.connection.reconnectIntervalSeconds))s")
+            }
             Toggle("Auto-start when signal returns", isOn: $model.configuration.autoStart.enabled)
-            Stepper("Signal must hold \(Int(model.configuration.autoStart.holdSeconds))s", value: $model.configuration.autoStart.holdSeconds, in: 0...30)
+            Stepper(value: $model.configuration.autoStart.holdSeconds, in: 0...30) {
+                Text(verbatim: "Signal must hold \(Int(model.configuration.autoStart.holdSeconds))s")
+            }
             HStack {
                 Text("Auto-start threshold")
-                TextField("dBFS", value: $model.configuration.autoStart.thresholdDBFS, format: .number)
+                TextField("dBFS", value: $model.configuration.autoStart.thresholdDBFS, format: FloatingPointFormatStyle<Double>.number.grouping(.never))
                     .frame(width: 80)
             }
             Text("After you press Disconnect, auto-start waits until the level falls below the threshold so a hot mic does not immediately reconnect.")
