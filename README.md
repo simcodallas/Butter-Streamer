@@ -23,6 +23,28 @@ BUTT ([broadcast using this tool](https://danielnoethen.de/butt/)) is the featur
 
 MP3 (LAME) and Opus libraries are bundled inside the app, so Homebrew is not needed. AAC uses Apple's built-in encoder.
 
+## macOS says the app is damaged or malware / can't be opened
+
+macOS Gatekeeper may warn that ButterStreamer is malware, is damaged, or can't be opened because Apple can't check it. This happens because the app isn't signed with an Apple Developer ID and isn't notarized by Apple (it only has an ad-hoc signature). Use either of the fixes below only if you downloaded ButterStreamer from the [official GitHub releases](https://github.com/simcodallas/Butter-Streamer/releases) and trust that copy.
+
+**Fix 1: System Settings (macOS 13, 14, and 15)**
+
+1. Try to open **ButterStreamer** once, and dismiss the warning.
+2. Open **System Settings → Privacy & Security** and scroll down to the **Security** section.
+3. Next to the message about ButterStreamer, click **Open Anyway**, then confirm with your password or Touch ID and open the app.
+
+On older macOS versions (macOS 13 and 14), you can instead right-click (or Control-click) **ButterStreamer** in Finder, choose **Open**, and confirm.
+
+**Fix 2: Terminal**
+
+If macOS still blocks the app, or there is no **Open Anyway** button, open **Terminal** and run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/ButterStreamer.app
+```
+
+This removes the download quarantine flag from ButterStreamer only. Then open the app again.
+
 ## Rocket Radio
 
 The owner's stations run AzuraCast 0.24.1 at `radio.myrocketradio.com` (documented address `192.3.55.76`). The public listener front is Icecast. The studio side is Liquidsoap's harbor: plain Icecast source protocol, mount `/`, no TLS. Each station has a DJ account whose username is `studio`. The password is the DJ password you type once; Butter stores it in the Keychain and does not put it in the settings file.
