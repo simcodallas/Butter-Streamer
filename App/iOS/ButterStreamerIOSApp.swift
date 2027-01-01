@@ -8,6 +8,8 @@ struct ButterStreamerIOSApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .environmentObject(model.meters)
+                .task { model.boot() }
         }
     }
 }

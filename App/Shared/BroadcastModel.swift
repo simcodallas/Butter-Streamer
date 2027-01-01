@@ -12,8 +12,64 @@ protocol AudioCapturing: AnyObject {
     func stop()
 }
 
+/// Fast-changing readings: meters, gain, bytes sent, the connected clock and the
+/// silence countdown. They live apart from `BroadcastModel` so that only the meter
+/// and stats views redraw when they change. Before 0.2.3 every 0.2 s poll published
+/// a new snapshot to the whole window, and SwiftUI buttons lost clicks.
+@MainActor
+final class MeterModel: ObservableObject {
+    @Published private(set) var levels: StereoLevels = .silence
+    @Published private(set) var appliedGainDB: Double = 0
+    @Published private(set) var bytesSent: Int64 = 0
+    @Published private(set) var silenceCountdown: TimeInterval?
+    @Published private(set) var connectedTimeText = "—"
+
+    /// Meter redraws are capped at this rate.
+    static let minimumInterval: TimeInterval = 0.1
+    private var lastLevelUpdate = Date.distantPast
+
+    func update(from snapshot: EngineSnapshot, now: Date = Date()) {
+        if snapshot.levels != levels, now.timeIntervalSince(lastLevelUpdate) >= Self.minimumInterval {
+            levels = snapshot.levels
+            lastLevelUpdate = now
+        }
+        if snapshot.appliedGainDB != appliedGainDB { appliedGainDB = snapshot.appliedGainDB }
+        if snapshot.bytesSent != bytesSent { bytesSent = snapshot.bytesSent }
+        // The countdown is shown in whole seconds.
+        if Self.wholeSeconds(snapshot.silenceCountdown) != Self.wholeSeconds(silenceCountdown) {
+            silenceCountdown = snapshot.silenceCountdown
+        }
+        let clock = BroadcastModel.connectedTimeText(since: snapshot.connectedAt, now: now.timeIntervalSince1970)
+        if clock != connectedTimeText { connectedTimeText = clock }
+    }
+
+    private static func wholeSeconds(_ value: TimeInterval?) -> Int? {
+        value.map { Int($0.rounded(.up)) }
+    }
+}
+
+extension EngineSnapshot {
+    /// True when everything except the fast meter fields is equal.
+    func sameSlowState(as other: EngineSnapshot) -> Bool {
+        var a = self
+        var b = other
+        a.levels = .silence
+        b.levels = .silence
+        a.appliedGainDB = 0
+        b.appliedGainDB = 0
+        a.bytesSent = 0
+        b.bytesSent = 0
+        a.silenceCountdown = nil
+        b.silenceCountdown = nil
+        return a == b
+    }
+}
+
 @MainActor
 final class BroadcastModel: ObservableObject {
+    /// Meter and stats readings. Views that show them observe this, not the model.
+    let meters = MeterModel()
+
     @Published var configuration: AppConfiguration
     @Published var snapshot: EngineSnapshot = .empty
     @Published var metadataDraft = ""
@@ -89,8 +145,17 @@ final class BroadcastModel: ObservableObject {
                 statusMessage = "Disconnected for silence. Butter stays off until the next OBS start."
             }
         }
-        snapshot = next
+        publish(next)
         readNowPlayingScripts()
+    }
+
+    /// Sends the fast readings to `meters` and publishes `snapshot` only when a
+    /// slower field (phase, log, metadata, recording, station stats) changed.
+    private func publish(_ next: EngineSnapshot) {
+        meters.update(from: next)
+        if !next.sameSlowState(as: snapshot) {
+            snapshot = next
+        }
     }
 
     func persist() {
@@ -103,7 +168,8 @@ final class BroadcastModel: ObservableObject {
 
     func refreshOBS() {
         let password = secrets.password(account: OBSSyncSettings.passwordAccount) ?? ""
-        obsPasswordIsStored = !password.isEmpty
+        let obsStored = !password.isEmpty
+        if obsStored != obsPasswordIsStored { obsPasswordIsStored = obsStored }
         obsClient.apply(settings: configuration.obs, password: password)
         engine.setAutomaticStartBlocked(configuration.obs.enabled)
     }
@@ -141,7 +207,7 @@ final class BroadcastModel: ObservableObject {
             }
         }
         engine.setAutomaticStartBlocked(configuration.obs.enabled)
-        snapshot = engine.snapshot()
+        publish(engine.snapshot())
     }
 
     private func applyOBSCommand(_ command: OBSLinkCommand) {
@@ -164,14 +230,14 @@ final class BroadcastModel: ObservableObject {
             }
         }
         engine.setAutomaticStartBlocked(configuration.obs.enabled)
-        snapshot = engine.snapshot()
+        publish(engine.snapshot())
     }
 
     func pushMetadata() {
         let song = SongMetadata.parse(line: metadataDraft)
         engine.updateMetadata(song)
         metadataDraft = ""
-        snapshot = engine.snapshot()
+        publish(engine.snapshot())
     }
 
     func savePasswords() {
@@ -193,7 +259,8 @@ final class BroadcastModel: ObservableObject {
             passwordIsStored = false
             return
         }
-        passwordIsStored = secrets.password(account: server.secretAccount) != nil
+        let stored = secrets.password(account: server.secretAccount) != nil
+        if stored != passwordIsStored { passwordIsStored = stored }
     }
 
     func selectServer(id: UUID) {
@@ -209,9 +276,11 @@ final class BroadcastModel: ObservableObject {
     func refreshDevices() {
         #if os(macOS)
         let found = CoreAudioDevices.inputs()
-        devices = [CaptureDevice(id: "default", name: "System default")] + found
+        let inputs = [CaptureDevice(id: "default", name: "System default")] + found
+        if inputs != devices { devices = inputs }
         #elseif os(iOS)
-        devices = IOSDeviceCapture.availableInputs()
+        let inputs = IOSDeviceCapture.availableInputs()
+        if inputs != devices { devices = inputs }
         #endif
     }
 
@@ -233,7 +302,7 @@ final class BroadcastModel: ObservableObject {
             _ = ScreenAudioCatalog.requestAccess()
         }
         guard ScreenAudioCatalog.authorized else {
-            audioApps = []
+            if !audioApps.isEmpty { audioApps = [] }
             if wantsCapture {
                 statusMessage = ScreenAudioCatalog.deniedMessage
             }
@@ -241,7 +310,8 @@ final class BroadcastModel: ObservableObject {
         }
         Task { @MainActor in
             do {
-                audioApps = try await ScreenAudioCatalog.applications()
+                let apps = try await ScreenAudioCatalog.applications()
+                if apps != audioApps { audioApps = apps }
             } catch {
                 statusMessage = ScreenAudioCatalog.describe(error)
             }
@@ -338,7 +408,7 @@ final class BroadcastModel: ObservableObject {
         } else {
             engine.startRecording()
         }
-        snapshot = engine.snapshot()
+        publish(engine.snapshot())
     }
 
     func importSettings(from url: URL) {
@@ -381,28 +451,37 @@ final class BroadcastModel: ObservableObject {
         statusMessage = includeSecrets ? "Exported settings including passwords." : "Exported settings. Passwords stayed in the Keychain."
     }
 
+    #if os(macOS)
+    /// AppleScript runs here, off the main thread.
+    private static let scriptQueue = DispatchQueue(label: "butter.nowplaying", qos: .utility)
+    private var scriptPollInFlight = false
+    #endif
+
     private func readNowPlayingScripts() {
         #if os(macOS)
         guard configuration.metadata.appleMusicEnabled || configuration.metadata.spotifyEnabled else { return }
         // poll() runs every 0.2 s; AppleScript round-trips are slow, so ask the players every 2 s.
         let now = Date()
-        guard now.timeIntervalSince(lastScriptPoll) >= 2 else { return }
+        guard now.timeIntervalSince(lastScriptPoll) >= 2, !scriptPollInFlight else { return }
         lastScriptPoll = now
-        let song: SongMetadata?
-        if configuration.metadata.appleMusicEnabled {
-            song = NowPlayingScripts.appleMusic()
-        } else {
-            song = NowPlayingScripts.spotify()
+        scriptPollInFlight = true
+        let useMusic = configuration.metadata.appleMusicEnabled
+        Self.scriptQueue.async { [weak self] in
+            let song = useMusic ? NowPlayingScripts.appleMusic() : NowPlayingScripts.spotify()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.scriptPollInFlight = false
+                guard let song, !song.displayLine.isEmpty, song.displayLine != self.lastScriptedSong else { return }
+                self.lastScriptedSong = song.displayLine
+                self.engine.updateMetadata(song)
+            }
         }
-        guard let song, !song.displayLine.isEmpty, song.displayLine != lastScriptedSong else { return }
-        lastScriptedSong = song.displayLine
-        engine.updateMetadata(song)
         #endif
     }
 
-    var connectedTimeText: String {
-        guard let start = snapshot.connectedAt else { return "—" }
-        let seconds = max(0, Date().timeIntervalSince1970 - start)
+    nonisolated static func connectedTimeText(since start: TimeInterval?, now: TimeInterval) -> String {
+        guard let start else { return "—" }
+        let seconds = max(0, now - start)
         let s = Int(seconds) % 60
         let m = (Int(seconds) / 60) % 60
         let h = Int(seconds) / 3600
