@@ -81,6 +81,11 @@ final class BroadcastModel: ObservableObject {
     @Published var obsStatus: OBSConnectionStatus = .disabled
     @Published var obsPasswordDraft = ""
     @Published var obsPasswordIsStored = false
+    /// Result line under the "Use OBS audio" button. Changes only when the button is used.
+    @Published var obsAudioMessage = ""
+    @Published var obsAudioBusy = false
+    /// Inputs "Use OBS audio" switched to Monitor and Output, for "Turn off OBS monitoring".
+    @Published private(set) var obsMonitoredInputs: [String] = []
     #if os(macOS)
     @Published var audioApps: [AudioAppChoice] = []
     #endif
@@ -287,12 +292,156 @@ final class BroadcastModel: ObservableObject {
     var obsStatusTitle: String {
         switch obsStatus {
         case .disabled: return "OBS sync off"
-        case .connecting: return "OBS: connecting"
+        case .connecting: return "Waiting for OBS"
         case .connected: return "OBS: connected"
-        case .disconnected: return "OBS: disconnected"
+        case .disconnected: return "Waiting for OBS"
         case .authFailed: return "OBS: auth failed"
         }
     }
+
+    static let obsAudioBundleID = "com.obsproject.obs-studio"
+
+    /// Why "Use OBS audio" cannot talk to OBS right now, or nil when it can.
+    private func obsUnavailableMessage() -> String? {
+        if !configuration.obs.enabled {
+            return "Follow OBS is off. Turn on Follow OBS on the OBS page, then try again."
+        }
+        switch obsStatus {
+        case .connected:
+            return obsClient.isConnected ? nil : "Waiting for OBS. Open OBS with its WebSocket server on, then try again."
+        case .authFailed:
+            return "OBS rejected the WebSocket password. Enter the password from OBS → Tools → WebSocket Server Settings on the OBS page and save it, then try again."
+        case .disabled, .connecting, .disconnected:
+            if !obsPasswordIsStored {
+                return "Waiting for OBS. Open OBS and enable its WebSocket server (Tools → WebSocket Server Settings). If OBS uses a password, save it on the OBS page. Nothing was changed."
+            }
+            return "Waiting for OBS. Open OBS with its WebSocket server on (Tools → WebSocket Server Settings), then try again. Nothing was changed."
+        }
+    }
+
+    /// Sets every unmuted OBS audio input to Monitor and Output, then captures OBS as an application.
+    func useOBSAudio() {
+        #if os(macOS)
+        guard !obsAudioBusy else { return }
+        if let problem = obsUnavailableMessage() {
+            obsAudioMessage = problem
+            return
+        }
+        obsAudioBusy = true
+        obsAudioMessage = "Asking OBS for its audio sources…"
+        Task { @MainActor in
+            defer { obsAudioBusy = false }
+            do {
+                let list = try await obsClient.request("GetInputList")
+                let inputs = OBSAudioInputs.parseInputList(list.responseObject)
+                var changed: [String] = []
+                var already = 0
+                var muted = 0
+                var audioInputs = 0
+                var desktop: [String] = []
+                var failures: [String] = []
+                for input in inputs where OBSAudioInputs.mayHaveAudio(input) {
+                    let monitor: OBSResponse
+                    do {
+                        monitor = try await obsClient.request("GetInputAudioMonitorType", data: ["inputName": input.name])
+                    } catch let error as OBSRequestError {
+                        if case .failed = error { continue } // no audio on this input
+                        throw error
+                    }
+                    audioInputs += 1
+                    if OBSAudioInputs.capturesDesktopAudio(input) { desktop.append(input.name) }
+                    let mute = try? await obsClient.request("GetInputMute", data: ["inputName": input.name])
+                    if (mute?.responseObject["inputMuted"] as? Bool) == true {
+                        muted += 1
+                        continue
+                    }
+                    let current = monitor.responseObject["monitorType"] as? String ?? OBSMonitorType.none
+                    if current == OBSMonitorType.monitorAndOutput {
+                        already += 1
+                        continue
+                    }
+                    do {
+                        _ = try await obsClient.request("SetInputAudioMonitorType", data: [
+                            "inputName": input.name,
+                            "monitorType": OBSMonitorType.monitorAndOutput,
+                        ])
+                        changed.append(input.name)
+                    } catch {
+                        failures.append(input.name)
+                    }
+                }
+                for name in changed where !obsMonitoredInputs.contains(name) {
+                    obsMonitoredInputs.append(name)
+                }
+                await selectOBSApplication()
+                var parts = ["OBS audio on: \(changed.count) source\(changed.count == 1 ? "" : "s") set to Monitor and Output"]
+                if already > 0 { parts.append("\(already) already set") }
+                if muted > 0 { parts.append("\(muted) muted source\(muted == 1 ? "" : "s") skipped") }
+                if !failures.isEmpty { parts.append("could not change \(failures.joined(separator: ", "))") }
+                if audioInputs == 0 { parts.append("OBS has no audio sources") }
+                var line = parts.joined(separator: ", ") + ". Butter now captures OBS."
+                if !desktop.isEmpty {
+                    line += " Warning: \(desktop.joined(separator: ", ")) captures desktop or screen audio, which can cause an echo. Mute it in OBS, or use System audio instead."
+                }
+                obsAudioMessage = line
+            } catch {
+                obsAudioMessage = "Could not set up OBS audio: \(error.localizedDescription)"
+            }
+        }
+        #endif
+    }
+
+    /// Puts the inputs "Use OBS audio" changed back to Monitor Off.
+    func turnOffOBSMonitoring() {
+        #if os(macOS)
+        guard !obsAudioBusy else { return }
+        guard !obsMonitoredInputs.isEmpty else {
+            obsAudioMessage = "Butter has not changed any OBS monitoring."
+            return
+        }
+        if let problem = obsUnavailableMessage() {
+            obsAudioMessage = problem
+            return
+        }
+        obsAudioBusy = true
+        let names = obsMonitoredInputs
+        Task { @MainActor in
+            defer { obsAudioBusy = false }
+            var restored: [String] = []
+            var failed: [String] = []
+            for name in names {
+                do {
+                    _ = try await obsClient.request("SetInputAudioMonitorType", data: [
+                        "inputName": name,
+                        "monitorType": OBSMonitorType.none,
+                    ])
+                    restored.append(name)
+                } catch {
+                    failed.append(name)
+                }
+            }
+            obsMonitoredInputs = failed
+            var line = "OBS monitoring off: \(restored.count) source\(restored.count == 1 ? "" : "s") set to Monitor Off."
+            if !failed.isEmpty { line += " Could not change \(failed.joined(separator: ", "))." }
+            obsAudioMessage = line
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func selectOBSApplication() async {
+        var name = "OBS"
+        if ScreenAudioCatalog.authorized, let apps = try? await ScreenAudioCatalog.applications(),
+           let obs = apps.first(where: { $0.bundleID == Self.obsAudioBundleID }) {
+            name = obs.name
+            if apps != audioApps { audioApps = apps }
+        }
+        configuration.audio.mode = .applicationAudio
+        configuration.audio.applicationBundleID = Self.obsAudioBundleID
+        configuration.audio.applicationName = name
+        persist()
+    }
+    #endif
 
     func refreshAudioApps() {
         #if os(macOS)

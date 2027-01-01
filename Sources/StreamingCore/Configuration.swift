@@ -101,8 +101,21 @@ public struct AudioSettings: Equatable, Sendable, Codable {
     public var applicationBundleID: String?
     public var applicationName: String?
 
+    /// Fresh installs on the Mac capture system audio, so a DJ does not have to know
+    /// which input their sound comes from. iPhone and iPad have no system-audio mode.
+    public static var defaultMode: AudioInputMode {
+        #if os(macOS)
+        return .systemAudio
+        #else
+        return .device
+        #endif
+    }
+
+    /// What a saved settings file written before 0.2.4 meant when it had no audio mode.
+    public static let legacyMode: AudioInputMode = .device
+
     public init(
-        mode: AudioInputMode = .device,
+        mode: AudioInputMode = AudioSettings.defaultMode,
         deviceID: String = "default",
         sampleRate: Double = 44100,
         channels: Int = 2,
@@ -117,6 +130,37 @@ public struct AudioSettings: Equatable, Sendable, Codable {
         self.inputGain = inputGain
         self.applicationBundleID = applicationBundleID
         self.applicationName = applicationName
+    }
+}
+
+extension AudioSettings {
+    private enum CodingKeys: String, CodingKey {
+        case mode, deviceID, sampleRate, channels, inputGain, applicationBundleID, applicationName
+    }
+
+    /// A saved audio block without a mode keeps the old default (input device),
+    /// so upgrading never switches an existing user's source.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let fresh = AudioSettings()
+        mode = try container.decodeIfPresent(AudioInputMode.self, forKey: .mode) ?? AudioSettings.legacyMode
+        deviceID = try container.decodeIfPresent(String.self, forKey: .deviceID) ?? fresh.deviceID
+        sampleRate = try container.decodeIfPresent(Double.self, forKey: .sampleRate) ?? fresh.sampleRate
+        channels = try container.decodeIfPresent(Int.self, forKey: .channels) ?? fresh.channels
+        inputGain = try container.decodeIfPresent(Double.self, forKey: .inputGain) ?? fresh.inputGain
+        applicationBundleID = try container.decodeIfPresent(String.self, forKey: .applicationBundleID)
+        applicationName = try container.decodeIfPresent(String.self, forKey: .applicationName)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(mode, forKey: .mode)
+        try container.encode(deviceID, forKey: .deviceID)
+        try container.encode(sampleRate, forKey: .sampleRate)
+        try container.encode(channels, forKey: .channels)
+        try container.encode(inputGain, forKey: .inputGain)
+        try container.encodeIfPresent(applicationBundleID, forKey: .applicationBundleID)
+        try container.encodeIfPresent(applicationName, forKey: .applicationName)
     }
 }
 
@@ -246,7 +290,7 @@ public struct AppConfiguration: Equatable, Sendable {
         silence: SilenceDisconnectSettings = .default,
         autoStart: SignalAutoStartSettings = .default,
         connection: ConnectionSettings = ConnectionSettings(),
-        obs: OBSSyncSettings = .default,
+        obs: OBSSyncSettings = .freshInstall,
         autoGain: AutoGainSettings = .default
     ) {
         self.version = version
@@ -283,7 +327,8 @@ extension AppConfiguration: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let fresh = AppConfiguration()
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? fresh.version
-        audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio) ?? fresh.audio
+        // A saved file with no audio block predates 0.2.4: keep the input device.
+        audio = try container.decodeIfPresent(AudioSettings.self, forKey: .audio) ?? AudioSettings(mode: AudioSettings.legacyMode)
         encoder = try container.decodeIfPresent(EncoderSettings.self, forKey: .encoder) ?? fresh.encoder
         servers = try container.decodeIfPresent([ServerProfile].self, forKey: .servers) ?? fresh.servers
         selectedServerID = try container.decodeIfPresent(UUID.self, forKey: .selectedServerID) ?? fresh.selectedServerID
@@ -500,6 +545,8 @@ public enum ButtRCImporter {
     public static func importConfig(_ text: String) -> (AppConfiguration, [String: String]) {
         let ini = INIFile.parse(text)
         var config = AppConfiguration()
+        // An imported BUTT file describes a device setup; keep BUTT's input device.
+        config.audio.mode = AudioSettings.legacyMode
         config.servers = []
         var passwords: [String: String] = [:]
 

@@ -87,7 +87,16 @@ final class SystemAudioCapture: NSObject, AudioCapturing, SCStreamOutput, SCStre
         let filter: SCContentFilter
         switch target {
         case .system:
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            // Leave Butter's own audio out, so nothing Butter plays can feed back.
+            // excludesCurrentProcessAudio below does this on macOS 14.2 and later;
+            // excluding Butter's application covers macOS 13 through 14.1 as well.
+            let own = Bundle.main.bundleIdentifier
+            let mine = content.applications.filter { !$0.bundleIdentifier.isEmpty && $0.bundleIdentifier == own }
+            if mine.isEmpty {
+                filter = SCContentFilter(display: display, excludingWindows: [])
+            } else {
+                filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
+            }
         case .application(let bundleID, let name):
             guard let app = content.applications.first(where: { $0.bundleIdentifier == bundleID }) else {
                 throw StreamCaptureError("\(name) is not running, or ScreenCaptureKit cannot see it yet. Open it, then choose it again in Audio.")

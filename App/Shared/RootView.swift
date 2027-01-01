@@ -478,6 +478,7 @@ struct SettingsPage: View {
                 }
                 Button("Refresh applications") { model.refreshAudioApps() }
             }
+            OBSAudioControls()
             #endif
             if model.configuration.audio.mode == .device {
                 Picker("Device", selection: $model.configuration.audio.deviceID) {
@@ -576,6 +577,9 @@ struct SettingsPage: View {
                 Text("Either").tag(OBSFollowTarget.either)
             }
             Toggle("Also start and stop OBS from Butter", isOn: $model.configuration.obs.controlOBS)
+            #if os(macOS)
+            OBSAudioControls()
+            #endif
             Text(verbatim: "In OBS: Tools → WebSocket Server Settings. Enable the server, set the port (4455 is the default), and set a password if you want one. Butter connects to \(model.configuration.obs.host):\(model.configuration.obs.port). Start Streaming in OBS connects the selected server profile. Stop Streaming disconnects. If silence disconnects Butter while OBS is still live, Butter waits for the next OBS start and does not jump back on. While Follow OBS is on, auto-start on signal stays out of the way. The optional toggle sends Start/Stop to OBS when you press Connect here; Either controls streaming.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -892,3 +896,34 @@ struct ImportExportButtons: View {
         #endif
     }
 }
+
+#if os(macOS)
+/// "Use OBS audio" and "Turn off OBS monitoring", with the echo warning and the result line.
+/// Shown on the Audio page and the OBS page. It observes the main model only; the result
+/// line changes when a button is pressed, never on a meter tick.
+struct OBSAudioControls: View {
+    @EnvironmentObject private var model: BroadcastModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button("Use OBS audio") { model.useOBSAudio() }
+                    .disabled(model.obsAudioBusy)
+                Button("Turn off OBS monitoring") { model.turnOffOBSMonitoring() }
+                    .disabled(model.obsAudioBusy || model.obsMonitoredInputs.isEmpty)
+            }
+            Text("Use OBS audio sets every unmuted audio source in OBS to Monitor and Output, then captures the OBS app. You must be able to hear OBS's monitoring on this Mac: in OBS, open Settings → Audio → Advanced and set Monitoring Device to the output you listen on.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("Warning: if OBS also captures desktop or system audio (for example macOS Screen Capture with audio, or a Desktop Audio source), monitoring can create an echo loop. In that case, mute that source in OBS, or use System audio instead.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+            if !model.obsAudioMessage.isEmpty {
+                Text(model.obsAudioMessage)
+                    .font(.callout)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+#endif

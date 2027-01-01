@@ -1,6 +1,6 @@
 # Butter Streamer
 
-A native encoder and stream client for live internet radio. Version 0.2.3. It puts a microphone, an audio interface, system audio, or (on macOS) one application's audio on an Icecast, Shoutcast, or AzuraCast live-DJ harbor. On the same Mac it can go live and drop when OBS Studio starts and stops streaming. It pushes song metadata in from the window, a watched text file, a small local HTTP API, or Now Playing on the Mac.
+A native encoder and stream client for live internet radio. Version 0.2.4. It puts a microphone, an audio interface, system audio, or (on macOS) one application's audio on an Icecast, Shoutcast, or AzuraCast live-DJ harbor. On the same Mac it can go live and drop when OBS Studio starts and stops streaming. It pushes song metadata in from the window, a watched text file, a small local HTTP API, or Now Playing on the Mac.
 
 The macOS app targets macOS 13 and later. The same SwiftUI screens target iPhone and iPad on iOS 16 and later. The streaming engine is a Swift package, `StreamingCore`, and that package builds and tests on Linux.
 
@@ -99,10 +99,12 @@ OBS 28 and later include obs-websocket v5. Butter and OBS run on the same Mac. N
 2. Enable the WebSocket server.
 3. Leave the port at **4455**, or set the same port in Butter's OBS page.
 4. Set a password if you want one. In Butter, type it and press **Save OBS password to Keychain**. Leave it empty when OBS authentication is off. The password is not written into the settings file.
-5. On Butter's OBS page, turn on **Follow OBS**. The default is to follow **Streaming** (OBS's Start Streaming / Stop Streaming). You can follow **Recording**, or **Either**.
-6. The main window shows **OBS: connected**, **OBS: disconnected**, or **OBS: auth failed**. If the socket closes or OBS quits, Butter retries after 1, 2, 4, 8, then 15 seconds. It does not hammer the port. A bad password waits 15 seconds between tries and stays on **auth failed** until the password or the server changes.
-7. When the websocket connects, Butter reads the current stream and record status. If OBS is already live, Butter connects with the server profile selected in the window.
-8. Optional: **Also start and stop OBS from Butter**. Connect / Disconnect in Butter then sends Start Stream or Stop Stream (Start Record / Stop Record when Follow is Recording; Either controls streaming).
+5. **Follow OBS** is on by default on a fresh install, following **Streaming** (OBS's Start Streaming / Stop Streaming). You can follow **Recording**, or **Either**, or turn it off. Saved settings from earlier versions keep whatever they had.
+6. The main window shows **OBS: connected**, **Waiting for OBS**, or **OBS: auth failed**. While OBS is closed, Butter stays idle and shows **Waiting for OBS**.
+7. **Use OBS audio** (on the OBS page and the Audio page) sets every unmuted audio source in OBS to **Monitor and Output**, then captures the OBS app. Muted sources are skipped. The line under the button reports how many sources changed. **Turn off OBS monitoring** puts the sources Butter changed back to **Monitor Off**. In OBS, **Settings → Audio → Advanced → Monitoring Device** must be the output you listen on, or you will not hear the monitored sound and Butter will not capture it. If OBS also captures desktop or system audio (macOS Screen Capture with audio, or a Desktop Audio source), monitoring can create an echo loop: mute that source in OBS, or use **System audio** in Butter instead. If OBS is not connected, or it rejected the password, the button explains what to fix and changes nothing.
+8. If the socket closes or OBS quits, Butter retries after 1, 2, 4, 8, then 15 seconds. It does not hammer the port. A bad password waits 15 seconds between tries and stays on **auth failed** until the password or the server changes.
+9. When the websocket connects, Butter reads the current stream and record status. If OBS is already live, Butter connects with the server profile selected in the window.
+10. Optional: **Also start and stop OBS from Butter**. Connect / Disconnect in Butter then sends Start Stream or Stop Stream (Start Record / Stop Record when Follow is Recording; Either controls streaming).
 
 Authentication is the v5 challenge: `Base64(SHA256(Base64(SHA256(password + salt)) + challenge))`.
 
@@ -115,8 +117,8 @@ Gain comes down with a 0.15 s attack and comes up with a 2 s release, so a short
 ## Audio sources (Mac)
 
 - **Input device** — microphone or interface, same as before.
-- **System audio** — ScreenCaptureKit, everything playing on the Mac except Butter's own output on macOS 14.2 and later.
-- **Application** — ScreenCaptureKit of one running app (OBS, Music, a browser). Refresh the list after you open the app. If it is not running, Butter says so and does not pretend to capture it.
+- **System audio** — ScreenCaptureKit, everything playing on the Mac except Butter's own audio. This is the default source on a fresh Mac install. Saved settings keep the source they already had.
+- **Application** — ScreenCaptureKit of one running app (OBS, Music, a browser). Refresh the list after you open the app. If it is not running, Butter says so and does not pretend to capture it. **Use OBS audio** picks OBS here for you.
 - **Test tone** — 440 Hz, to check the server.
 
 The first time you pick system audio or an application, macOS shows the Screen Recording prompt. If you decline, the status line tells you to enable Butter Streamer under System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen. The source stays selected so the prompt is not replaced by a silent fallback to the microphone.
