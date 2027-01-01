@@ -23,6 +23,9 @@ struct PortField: View {
                     get: { text },
                     set: { next in
                         text = String(next.filter { $0 >= "0" && $0 <= "9" }.prefix(5))
+                        if valid(text), let n = Int(text), n != value {
+                            value = n
+                        }
                     }
                 ))
                 .editableControl()

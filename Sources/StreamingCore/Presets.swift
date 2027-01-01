@@ -120,7 +120,7 @@ public struct PresetLibrary: Codable, Equatable, Sendable {
         guard clean.count <= 100 else { throw PresetError("Use a preset name of 100 characters or fewer.") }
         let taken = clean.caseInsensitiveCompare("Rocket Radio") == .orderedSame
             || presets.contains { $0.id != excluding && $0.name.caseInsensitiveCompare(clean) == .orderedSame }
-        if taken { throw PresetError("A preset named "\(clean)" already exists.") }
+        if taken { throw PresetError("A preset named '" + clean + "' already exists.") }
         return clean
     }
 
