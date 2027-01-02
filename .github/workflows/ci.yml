@@ -99,6 +99,7 @@ jobs:
           mkdir -p "$SECOND"
           ditto DerivedData/Build/Products/Release/ButterStreamer.app "$SECOND/ButterStreamer.app"
           # Change a copy so the second package has different content and a different signature.
+          mkdir -p "$SECOND/ButterStreamer.app/Contents/Resources"
           printf 'second build\n' > "$SECOND/ButterStreamer.app/Contents/Resources/signing-check.txt"
           bash scripts/package-macos.sh "$SECOND/ButterStreamer.app" "$SECOND/out" codecs
           cat release-out/designated-requirement.txt "$SECOND/out/designated-requirement.txt"
