@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bundle libmp3lame/libopus into the app, ad-hoc sign it, and produce a zip and a DMG.
+# Bundle libmp3lame/libopus into the app, sign it, and produce a zip and a DMG.
 # Usage: scripts/package-macos.sh path/to/ButterStreamer.app out-dir codecs-dir
 set -euo pipefail
 SRC_APP="$1"
@@ -46,14 +46,27 @@ while IFS= read -r -d '' f; do
 done < <(find "$APP" -type f -print0)
 [ "$fail" = 0 ]
 
-# Ad-hoc sign: libraries first, then the app with its entitlements.
+# Sign libraries first, then the app with its entitlements.
+# CI sets BUTTER_SIGNING_IDENTITY to the stable self-signed certificate.
+# Local builds and forks without that certificate fall back to ad-hoc signing.
+SIGN_ID="${BUTTER_SIGNING_IDENTITY:--}"
+SIGN_ARGS=(--force --sign "$SIGN_ID" --timestamp=none)
+if [ -n "${BUTTER_SIGNING_KEYCHAIN:-}" ] && [ "$SIGN_ID" != "-" ]; then
+  SIGN_ARGS+=(--keychain "$BUTTER_SIGNING_KEYCHAIN")
+fi
 for d in "$FW"/*.dylib; do
-  codesign --force --sign - --timestamp=none "$d"
+  codesign "${SIGN_ARGS[@]}" "$d"
 done
-codesign --force --sign - --timestamp=none \
-  --entitlements "$ROOT/App/macOS/ButterStreamer.entitlements" "$APP"
+APP_ARGS=("${SIGN_ARGS[@]}")
+if [ "$SIGN_ID" != "-" ]; then
+  BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+  APP_ARGS+=("--requirements" "=designated => identifier \"$BUNDLE_ID\" and certificate leaf = H\"$SIGN_ID\"")
+fi
+codesign "${APP_ARGS[@]}" --entitlements "$ROOT/App/macOS/ButterStreamer.entitlements" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
-codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|flags'
+codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|Authority|flags' || true
+codesign -d -r- "$APP" 2>&1 | sed -n '/designated/p' > "$OUT/designated-requirement.txt"
+cat "$OUT/designated-requirement.txt"
 
 # The signed codecs must load and expose the symbols the app resolves with dlsym.
 python3 - "$FW" <<'PY'
@@ -100,7 +113,19 @@ ditto -c -k --keepParent "$APP" "$OUT/ButterStreamer-macOS.zip"
 mkdir -p "$WORK/dmg"
 ditto "$APP" "$WORK/dmg/ButterStreamer.app"
 ln -s /Applications "$WORK/dmg/Applications"
+cp "$ROOT/docs/Read Me - Install.txt" "$WORK/dmg/Read Me - Install.txt"
 hdiutil create -volname "Butter Streamer" -srcfolder "$WORK/dmg" -ov -format UDZO "$OUT/ButterStreamer-macOS.dmg"
+
+# Check the mounted disk image contains the installer files.
+mkdir -p "$WORK/mount"
+hdiutil attach "$OUT/ButterStreamer-macOS.dmg" -mountpoint "$WORK/mount" -nobrowse -readonly -quiet
+DMG_OK=1
+[ -d "$WORK/mount/ButterStreamer.app" ] || DMG_OK=0
+[ "$(readlink "$WORK/mount/Applications")" = "/Applications" ] || DMG_OK=0
+[ -f "$WORK/mount/Read Me - Install.txt" ] || DMG_OK=0
+ls -l "$WORK/mount"
+hdiutil detach "$WORK/mount" -quiet
+[ "$DMG_OK" = 1 ] || { echo "ERROR: DMG is missing installer files." >&2; exit 1; }
 
 # Re-check what actually ships in the zip.
 mkdir -p "$WORK/check"

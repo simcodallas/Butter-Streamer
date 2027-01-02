@@ -6,7 +6,7 @@ import AppKit
 #endif
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live, audio, encoder, servers, stream, metadata, recording, signal, obs
+    case live, audio, encoder, servers, stream, metadata, recording, signal, obs, presets
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -19,6 +19,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .recording: return "Recording"
         case .signal: return "Signal"
         case .obs: return "OBS"
+        case .presets: return "Presets"
         }
     }
     var symbol: String {
@@ -32,6 +33,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .recording: return "record.circle"
         case .signal: return "waveform.path"
         case .obs: return "video"
+        case .presets: return "slider.horizontal.3"
         }
     }
 }
@@ -41,6 +43,7 @@ struct RootView: View {
     // environment, and only the pages that show its data observe it. boot() runs from
     // the app's .task, so the sidebar is not redrawn by model updates.
     @State private var section: AppSection = .live
+    @ObservedObject private var nav = AppNavigation.shared
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -68,6 +71,10 @@ struct RootView: View {
             splitView
             #endif
         }
+        .onChange(of: nav.navigationRequest) { _ in
+            if let requested = nav.requestedSection { section = requested }
+        }
+        .modifier(AppPresentation())
     }
 
     /// Sidebar rows are plain buttons that set `section` directly. This does not use
@@ -139,6 +146,8 @@ private struct DetailPage: View {
         switch section {
         case .live:
             LiveDashboard()
+        case .presets:
+            PresetsPage()
         default:
             SettingsPage(section: section)
         }
@@ -151,6 +160,7 @@ struct LiveDashboard: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                AuthenticationFailureBanner()
                 header
                 SilenceBanner()
                 MetersView()
@@ -243,7 +253,7 @@ struct LiveDashboard: View {
             Text("Update metadata").font(.headline)
             HStack {
                 TextField("Artist - Title", text: $model.metadataDraft)
-                    .textFieldStyle(.roundedBorder)
+                    .editableControl()
                 Button("Update now") { model.pushMetadata() }
                     .buttonStyle(.bordered)
             }
@@ -340,11 +350,17 @@ private struct SilenceBanner: View {
 private struct MetersView: View {
     @EnvironmentObject private var model: BroadcastModel
     @EnvironmentObject private var meters: MeterModel
+    var showGainStages = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if showGainStages && model.configuration.autoGain.enabled {
+                Text("Input level (before auto gain)").font(.caption).foregroundStyle(.secondary)
+                meterRow("L", meters.inputLevels.left)
+                meterRow("R", meters.inputLevels.right)
+            }
             HStack {
-                Text("Level").font(.caption).foregroundStyle(.secondary)
+                Text(levelTitle).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Text(gainLabel)
                     .font(.caption.monospaced())
@@ -353,6 +369,13 @@ private struct MetersView: View {
             meterRow("L", meters.levels.left)
             meterRow("R", meters.levels.right)
         }
+    }
+
+    private var levelTitle: String {
+        guard showGainStages else { return "Level" }
+        return model.configuration.autoGain.enabled
+            ? "Output level (after auto gain)"
+            : "Output level (after input gain)"
     }
 
     private var gainLabel: String {
@@ -451,6 +474,8 @@ struct SettingsPage: View {
                 signal
             case .obs:
                 obs
+            case .presets:
+                EmptyView()
             }
         }
         .formStyle(.grouped)
@@ -460,6 +485,7 @@ struct SettingsPage: View {
 
     private var audio: some View {
         Group {
+            Button("Setup & Permissions…") { AppNavigation.shared.showSetup = true }
             Picker("Source", selection: $model.configuration.audio.mode) {
                 Text("Input device").tag(AudioInputMode.device)
                 #if os(macOS)
@@ -478,6 +504,7 @@ struct SettingsPage: View {
                 }
                 Button("Refresh applications") { model.refreshAudioApps() }
             }
+            OBSAudioControls()
             #endif
             if model.configuration.audio.mode == .device {
                 Picker("Device", selection: $model.configuration.audio.deviceID) {
@@ -513,6 +540,10 @@ struct SettingsPage: View {
                     .disabled(model.configuration.autoGain.enabled)
                 Text(String(format: "%.2f", model.configuration.audio.inputGain)).monospacedDigit()
             }
+            // Below the gain controls so toggling Auto gain does not move the sliders.
+            // Only this subview observes the meter updates.
+            MetersView(showGainStages: true)
+                .padding(.vertical, 4)
             Text(audioCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -560,12 +591,14 @@ struct SettingsPage: View {
 
     private var obs: some View {
         Group {
+            Button("Setup & Permissions…") { AppNavigation.shared.showSetup = true }
+            OBSDetectionControls()
             Toggle("Follow OBS", isOn: $model.configuration.obs.enabled)
             TextField("Host", text: $model.configuration.obs.host)
-            Stepper(value: $model.configuration.obs.port, in: 1...65535) {
-                Text(verbatim: "Port \(model.configuration.obs.port)")
-            }
+                .editableControl()
+            PortField(value: $model.configuration.obs.port)
             SecureField("WebSocket password", text: $model.obsPasswordDraft)
+                .editableControl()
             Button("Save OBS password to Keychain") { model.saveOBSPassword() }
             Text(model.obsPasswordIsStored ? "A password is in the Keychain for OBS." : "No OBS password stored. Leave it that way if authentication is off.")
                 .font(.caption)
@@ -576,6 +609,9 @@ struct SettingsPage: View {
                 Text("Either").tag(OBSFollowTarget.either)
             }
             Toggle("Also start and stop OBS from Butter", isOn: $model.configuration.obs.controlOBS)
+            #if os(macOS)
+            OBSAudioControls()
+            #endif
             Text(verbatim: "In OBS: Tools → WebSocket Server Settings. Enable the server, set the port (4455 is the default), and set a password if you want one. Butter connects to \(model.configuration.obs.host):\(model.configuration.obs.port). Start Streaming in OBS connects the selected server profile. Stop Streaming disconnects. If silence disconnects Butter while OBS is still live, Butter waits for the next OBS start and does not jump back on. While Follow OBS is on, auto-start on signal stays out of the way. The optional toggle sends Start/Stop to OBS when you press Connect here; Either controls streaming.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -595,7 +631,7 @@ struct SettingsPage: View {
                 }
             }
             Stepper(value: $model.configuration.encoder.bitrate, in: 32...320, step: 16) {
-                Text(verbatim: "Bitrate \(model.configuration.encoder.bitrate) kbps")
+                Text(verbatim: "Bitrate \(model.configuration.encoder.bitrate) kbps").editableControl()
             }
             Picker("Sample rate", selection: $model.configuration.encoder.sampleRate) {
                 Text("44100").tag(44100)
@@ -607,7 +643,7 @@ struct SettingsPage: View {
                 Text("Stereo").tag(2)
             }
             Stepper(value: $model.configuration.encoder.quality, in: 0...9) {
-                Text(verbatim: "LAME quality \(model.configuration.encoder.quality) (0 best)")
+                Text(verbatim: "LAME quality \(model.configuration.encoder.quality) (0 best)").editableControl()
             }
             Toggle("In-band ICY metadata (MP3)", isOn: $model.configuration.encoder.inBandMetadata)
             Text("MP3 uses LAME (libmp3lame). AAC uses AudioToolbox on Mac and iOS and is sent as ADTS. Opus uses libopus when it is installed; its bitrate stays at the library default. Vorbis and FLAC encoding are not linked — record WAV for a lossless copy.")
@@ -630,8 +666,12 @@ struct SettingsPage: View {
                 }
             }
             Section("Password") {
+                AuthenticationFailureBanner()
                 SecureField("DJ or source password", text: $model.passwordDraft)
+                    .editableControl()
+                    .modifier(PasswordFieldFocus())
                 SecureField("Icecast admin password (metadata)", text: $model.adminPasswordDraft)
+                    .editableControl()
                 Button("Save to Keychain") { model.savePasswords() }
                 Text(model.passwordIsStored ? "A password is already in the Keychain for this server." : "No password stored yet.")
                     .font(.caption)
@@ -650,6 +690,7 @@ struct SettingsPage: View {
         let binding = serverBinding(id)
         return Group {
             TextField("Name", text: binding.name)
+                .editableControl()
             Picker("Type", selection: binding.kind) {
                 Text("AzuraCast / Rocket Radio").tag(ServerKind.azuraCast)
                 Text("Icecast 2").tag(ServerKind.icecast)
@@ -657,11 +698,12 @@ struct SettingsPage: View {
                 Text("Shoutcast v2").tag(ServerKind.shoutcastV2)
             }
             TextField("Host", text: binding.host)
-            Stepper(value: binding.port, in: 1...65535) {
-                Text(verbatim: "Port \(binding.port.wrappedValue)")
-            }
+                .editableControl()
+            PortField(value: binding.port)
             TextField("Mount", text: binding.mount)
+                .editableControl()
             TextField("Username", text: binding.username)
+                .editableControl()
             Toggle("TLS", isOn: binding.useTLS)
             Picker("Source method", selection: binding.method) {
                 Text("PUT").tag(SourceMethod.put)
@@ -669,7 +711,7 @@ struct SettingsPage: View {
             }
             if binding.kind.wrappedValue == .shoutcastV2 {
                 Stepper(value: binding.sid, in: 1...20) {
-                    Text(verbatim: "Stream ID \(binding.sid.wrappedValue)")
+                    Text(verbatim: "Stream ID \(binding.sid.wrappedValue)").editableControl()
                 }
             }
             Picker("Metadata login", selection: binding.metaAuth) {
@@ -677,7 +719,9 @@ struct SettingsPage: View {
                 Text("Icecast admin user").tag(MetadataAuthMode.adminUser)
             }
             TextField("Admin username", text: binding.adminUser)
+                .editableControl()
             TextField("Public now-playing URL", text: binding.nowPlaying)
+                .editableControl()
         }
     }
 
@@ -688,9 +732,13 @@ struct SettingsPage: View {
     private var stream: some View {
         Group {
             TextField("Name", text: $model.configuration.streamInfo.name)
+                .editableControl()
             TextField("Description", text: $model.configuration.streamInfo.description)
+                .editableControl()
             TextField("Genre", text: $model.configuration.streamInfo.genre)
+                .editableControl()
             TextField("URL", text: $model.configuration.streamInfo.url)
+                .editableControl()
             Toggle("Public directory", isOn: $model.configuration.streamInfo.isPublic)
         }
         .onChange(of: model.configuration.streamInfo.name) { _ in model.persist() }
@@ -703,23 +751,27 @@ struct SettingsPage: View {
     private var metadata: some View {
         Group {
             TextField("Pattern", text: $model.configuration.metadata.template.pattern)
+                .editableControl()
             TextField("Prefix", text: $model.configuration.metadata.template.prefix)
+                .editableControl()
             TextField("Suffix", text: $model.configuration.metadata.template.suffix)
+                .editableControl()
             Picker("Encoding", selection: $model.configuration.metadata.template.encoding) {
                 Text("UTF-8").tag(MetadataCharacterEncoding.utf8)
                 Text("Latin-1").tag(MetadataCharacterEncoding.latin1)
             }
             Stepper(value: $model.configuration.metadata.minimumIntervalSeconds, in: 0...60) {
-                Text(verbatim: "Minimum interval \(Int(model.configuration.metadata.minimumIntervalSeconds))s")
+                Text(verbatim: "Minimum interval \(Int(model.configuration.metadata.minimumIntervalSeconds))s").editableControl()
             }
             Toggle("HTTP API", isOn: $model.configuration.metadata.httpEnabled)
             TextField("Bind host", text: $model.configuration.metadata.httpBindHost)
-            Stepper(value: $model.configuration.metadata.httpPort, in: 1024...65535) {
-                Text(verbatim: "Port \(model.configuration.metadata.httpPort)")
-            }
+                .editableControl()
+            PortField(value: $model.configuration.metadata.httpPort, minimum: 1024)
             TextField("Bearer token (empty = open on localhost)", text: $model.configuration.metadata.httpToken)
+                .editableControl()
             Toggle("Watch a song file", isOn: $model.configuration.metadata.watchFileEnabled)
             TextField("Song file path", text: $model.configuration.metadata.watchFilePath)
+                .editableControl()
             Picker("Use", selection: $model.configuration.metadata.watchFileSelection) {
                 Text("Whole file").tag(SongFileSelection.entireFile)
                 Text("First line").tag(SongFileSelection.firstLine)
@@ -744,14 +796,16 @@ struct SettingsPage: View {
             Toggle("Start recording when connected", isOn: $model.configuration.recording.autoStartOnConnect)
             Toggle("Stop recording on disconnect", isOn: $model.configuration.recording.stopOnDisconnect)
             TextField("Folder", text: $model.configuration.recording.directory)
+                .editableControl()
             TextField("Filename", text: $model.configuration.recording.filenamePattern)
+                .editableControl()
             Picker("Format", selection: $model.configuration.recording.format) {
                 Text("Encoded stream").tag(RecordingFormat.encodedStream)
                 Text("WAV").tag(RecordingFormat.wav)
                 Text("Both").tag(RecordingFormat.both)
             }
             Stepper(value: $model.configuration.recording.splitSeconds, in: 0...86400, step: 60) {
-                Text(verbatim: "Split every \(Int(model.configuration.recording.splitSeconds))s (0 = off)")
+                Text(verbatim: "Split every \(Int(model.configuration.recording.splitSeconds))s (0 = off)").editableControl()
             }
             Text("Tokens: {station} {date} {time} {year} {month} {day} {hour} {minute} {second} {codec} {bitrate} and %Y %m %d %H %M %S.")
                 .font(.caption)
@@ -772,11 +826,13 @@ struct SettingsPage: View {
             HStack {
                 Text("Silence duration (seconds)")
                 TextField("Seconds", value: $model.configuration.silence.durationSeconds, format: FloatingPointFormatStyle<Double>.number.grouping(.never))
+                    .editableControl()
                     .frame(width: 80)
             }
             HStack {
                 Text("Silence threshold (dBFS)")
                 TextField("dBFS", value: $model.configuration.silence.thresholdDBFS, format: FloatingPointFormatStyle<Double>.number.grouping(.never))
+                    .editableControl()
                     .frame(width: 80)
             }
             Text("Default is on, 300 seconds, −50 dBFS. The main window counts down while the input is quiet. Disconnecting for silence does not auto-reconnect. With OBS sync on, the next OBS start is what goes live again, and auto-start on signal does not run.")
@@ -784,15 +840,16 @@ struct SettingsPage: View {
                 .foregroundStyle(.secondary)
             Toggle("Auto-reconnect after a drop", isOn: $model.configuration.connection.autoReconnect)
             Stepper(value: $model.configuration.connection.reconnectIntervalSeconds, in: 1...120) {
-                Text(verbatim: "Retry every \(Int(model.configuration.connection.reconnectIntervalSeconds))s")
+                Text(verbatim: "Retry every \(Int(model.configuration.connection.reconnectIntervalSeconds))s").editableControl()
             }
             Toggle("Auto-start when signal returns", isOn: $model.configuration.autoStart.enabled)
             Stepper(value: $model.configuration.autoStart.holdSeconds, in: 0...30) {
-                Text(verbatim: "Signal must hold \(Int(model.configuration.autoStart.holdSeconds))s")
+                Text(verbatim: "Signal must hold \(Int(model.configuration.autoStart.holdSeconds))s").editableControl()
             }
             HStack {
                 Text("Auto-start threshold")
                 TextField("dBFS", value: $model.configuration.autoStart.thresholdDBFS, format: FloatingPointFormatStyle<Double>.number.grouping(.never))
+                    .editableControl()
                     .frame(width: 80)
             }
             Text("After you press Disconnect, auto-start waits until the level falls below the threshold so a hot mic does not immediately reconnect.")
@@ -892,3 +949,34 @@ struct ImportExportButtons: View {
         #endif
     }
 }
+
+#if os(macOS)
+/// "Use OBS audio" and "Turn off OBS monitoring", with the echo warning and the result line.
+/// Shown on the Audio page and the OBS page. It observes the main model only; the result
+/// line changes when a button is pressed, never on a meter tick.
+struct OBSAudioControls: View {
+    @EnvironmentObject private var model: BroadcastModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button("Use OBS audio") { model.useOBSAudio() }
+                    .disabled(model.obsAudioBusy)
+                Button("Turn off OBS monitoring") { model.turnOffOBSMonitoring() }
+                    .disabled(model.obsAudioBusy || model.obsMonitoredInputs.isEmpty)
+            }
+            Text("Use OBS audio sets unmuted microphones, mixers and audio capture sources in OBS to Monitor and Output, then captures the OBS app. You must be able to hear OBS's monitoring on this Mac: in OBS, open Settings → Audio → Advanced and set Monitoring Device to the output you listen on.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("Warning: if OBS also captures desktop or system audio (for example macOS Screen Capture with audio, or a Desktop Audio source), monitoring can create an echo loop. In that case, mute that source in OBS, or use System audio instead.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+            if !model.obsAudioMessage.isEmpty {
+                Text(model.obsAudioMessage)
+                    .font(.callout)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+#endif

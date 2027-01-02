@@ -24,6 +24,9 @@ public struct EngineSnapshot: Equatable, Sendable {
     /// Smoothed auto-gain in dB, or the manual trim in dB when auto gain is off.
     public var appliedGainDB: Double
     public var autoGainEnabled: Bool
+    public var authenticationFailure: AuthenticationFailure?
+    /// Level measured before auto gain or manual input gain.
+    public var inputLevels: StereoLevels = .silence
 
     public static let empty = EngineSnapshot(
         phase: .idle,
@@ -54,6 +57,7 @@ public final class BroadcastEngine {
     private let statsQueue = DispatchQueue(label: "butter.stats")
     private let stateLock = NSLock()
     private var config: AppConfiguration
+    private var authenticationFailure: AuthenticationFailure?
     private let secrets: SecretStore
     private let dialer: TransportDialer
     private var session: SessionController
@@ -65,6 +69,7 @@ public final class BroadcastEngine {
     private var httpServer: MetadataHTTPServer?
     private var published: EngineSnapshot = .empty
     private var levels: StereoLevels = .silence
+    private var inputLevels: StereoLevels = .silence
     private var logLines: [String] = []
     private var history: [String] = []
     private var currentSong = ""
@@ -214,11 +219,13 @@ public final class BroadcastEngine {
                 // lift a noise floor above −50 dBFS; that must not cancel the timer.
                 let pre = LevelMeter.measure(interleaved: samples, channels: channelCount)
                 let processed = self.autoGain.process(interleaved: samples, channels: channelCount, sampleRate: sampleRate)
+                self.inputLevels = pre
                 self.appliedGainDB = processed.appliedGainDB
                 let measured = LevelMeter.measure(interleaved: processed.samples, channels: channelCount)
                 self.levels = measured
                 self.processPCM(processed.samples, channels: channelCount, sampleRate: sampleRate, levels: measured, silenceDBFS: pre.controlDBFS, at: time)
             } else {
+                self.inputLevels = LevelMeter.measure(interleaved: samples, channels: channelCount)
                 let gained = Gain.apply(samples, linearGain: Float(self.config.audio.inputGain))
                 let measured = LevelMeter.measure(interleaved: gained, channels: channelCount)
                 self.levels = measured
@@ -260,6 +267,7 @@ public final class BroadcastEngine {
     }
 
     private func performConnect(at time: TimeInterval) {
+        authenticationFailure = nil
         guard let server = config.selectedServer else {
             apply(session.handle(.connectionFailed(at: time, message: "No server selected", retryable: false)), at: time)
             return
@@ -293,12 +301,26 @@ public final class BroadcastEngine {
                 startRecordingOnQueue(at: time)
             }
         } catch let rejected as StreamRejected {
+            if rejected.status.code == 401 {
+                let failure = AuthenticationFailure(serverID: server.id, station: server.name, passwordUnreadable: stored.isEmpty)
+                authenticationFailure = failure
+            }
             appendLog(time, "Rejected: \(rejected.description)")
-            apply(session.handle(.connectionFailed(at: time, message: rejected.description, retryable: rejected.retryable)), at: time)
+            let message = authenticationFailure?.message ?? rejected.description
+            apply(session.handle(.connectionFailed(at: time, message: message, retryable: rejected.retryable)), at: time)
         } catch {
             let message = (error as? StreamIOError)?.message ?? String(describing: error)
             appendLog(time, "Connect failed: \(message)")
             apply(session.handle(.connectionFailed(at: time, message: message, retryable: true)), at: time)
+        }
+    }
+
+    public func clearAuthenticationFailure() {
+        queue.sync {
+            authenticationFailure = nil
+            stateLock.lock()
+            published.authenticationFailure = nil
+            stateLock.unlock()
         }
     }
 
@@ -615,7 +637,9 @@ public final class BroadcastEngine {
             log: logLines,
             lastDisconnect: session.lastDisconnect,
             appliedGainDB: appliedGainDB,
-            autoGainEnabled: config.autoGain.enabled
+            autoGainEnabled: config.autoGain.enabled,
+            authenticationFailure: authenticationFailure,
+            inputLevels: inputLevels
         )
         stateLock.lock()
         published = snap

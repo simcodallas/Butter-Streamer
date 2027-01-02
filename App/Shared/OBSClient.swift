@@ -25,6 +25,15 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
     private var status: OBSConnectionStatus = .disabled
     /// nil until Butter's Connect/Disconnect asks OBS to move, while the socket is still down.
     private var pendingControl: Bool?
+    private var nextRequestNumber = 0
+    private var pendingRequests: [String: PendingRequest] = [:]
+
+    private struct PendingRequest {
+        var continuation: CheckedContinuation<OBSResponse, Error>
+        var timeout: DispatchWorkItem
+    }
+
+    var isConnected: Bool { identified && task != nil }
 
     var followedOutputIsActive: Bool { link.followedIsActive }
 
@@ -107,7 +116,45 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
         receive(generation: socketGeneration)
     }
 
+    /// Sends one obs-websocket request and waits for the response with the same request ID.
+    func request(_ type: String, data: [String: Any] = [:], timeout: TimeInterval = 5) async throws -> OBSResponse {
+        guard isConnected else { throw OBSRequestError.notConnected }
+        nextRequestNumber += 1
+        let id = "butter-\(nextRequestNumber)"
+        let text = OBSMessages.request(type: type, id: id, data: data)
+        let response: OBSResponse = try await withCheckedThrowingContinuation { continuation in
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, let pending = self.pendingRequests.removeValue(forKey: id) else { return }
+                pending.continuation.resume(throwing: OBSRequestError.timedOut(type))
+            }
+            pendingRequests[id] = PendingRequest(continuation: continuation, timeout: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: item)
+            send(text)
+        }
+        guard response.result else {
+            throw OBSRequestError.failed(type: type, code: response.code, comment: response.comment)
+        }
+        return response
+    }
+
+    private func finishPending(_ response: OBSResponse) -> Bool {
+        guard let pending = pendingRequests.removeValue(forKey: response.requestId) else { return false }
+        pending.timeout.cancel()
+        pending.continuation.resume(returning: response)
+        return true
+    }
+
+    private func failAllPending(_ error: OBSRequestError) {
+        let pending = pendingRequests
+        pendingRequests = [:]
+        for (_, item) in pending {
+            item.timeout.cancel()
+            item.continuation.resume(throwing: error)
+        }
+    }
+
     private func invalidateSocket() {
+        failAllPending(.disconnected)
         socketGeneration &+= 1
         let old = task
         task = nil
@@ -177,6 +224,7 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
             let active = OBSOutputState.resolvedActive(state: event.outputState, reported: event.outputActive)
             emit(link.observe(OBSOutputObservation(output: event.output, active: active, state: event.outputState, origin: .event)))
         case .response(let response):
+            if finishPending(response) { return }
             guard response.result else { return }
             let output = OBSOutputKind(requestType: response.requestType)
             guard output == .stream || output == .record, let reported = response.outputActive else { return }
@@ -251,6 +299,29 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
             guard let self, let generation = self.generationByTask[id] else { return }
             self.generationByTask[id] = nil
             self.handleClose(generation: generation)
+        }
+    }
+}
+
+enum OBSRequestError: Error, LocalizedError, Equatable {
+    case notConnected
+    case disconnected
+    case timedOut(String)
+    case failed(type: String, code: Int, comment: String?)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConnected:
+            return "OBS is not connected."
+        case .disconnected:
+            return "The OBS connection closed before OBS answered."
+        case .timedOut(let type):
+            return "OBS did not answer \(type) in time."
+        case .failed(let type, let code, let comment):
+            if let comment, !comment.isEmpty {
+                return "OBS refused \(type): \(comment) (code \(code))."
+            }
+            return "OBS refused \(type) (code \(code))."
         }
     }
 }

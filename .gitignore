@@ -12,3 +12,9 @@ App/*.app
 build/
 .cache/
 *.log
+
+# Signing material must never be committed
+*.p12
+*.pfx
+*.keychain
+*.keychain-db

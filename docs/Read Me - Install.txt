@@ -1,0 +1,20 @@
+Butter Streamer - Easy install
+
+1. Drag ButterStreamer onto the Applications shortcut.
+2. Open Butter Streamer from Applications.
+   If macOS blocks the first launch, go to System Settings -> Privacy & Security,
+   scroll down, and click Open Anyway next to Butter Streamer.
+   Newer macOS versions may ask for your Mac password.
+   This warning appears because the app is self-signed and not notarized by Apple.
+
+3. Follow the setup checklist to allow Screen & System Audio Recording.
+   After you allow it, click Quit & Reopen.
+   Until Butter is quit and reopened, the app list stays empty and the meters stay at -120.
+4. In the setup checklist or on the Presets page, load the Rocket Radio preset,
+   or double-click a .butterpreset file you were given.
+5. Enter your station password and save it to the Keychain.
+
+If the app still will not open, run this in Terminal:
+  xattr -dr com.apple.quarantine /Applications/ButterStreamer.app
+
+https://github.com/simcodallas/Butter-Streamer

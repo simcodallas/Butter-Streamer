@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import StreamingCore
 
 @main
@@ -6,7 +7,7 @@ struct ButterStreamerMacApp: App {
     @StateObject private var model = BroadcastModel()
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.meters)
@@ -15,6 +16,7 @@ struct ButterStreamerMacApp: App {
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
+            ButterCommands()
         }
         MenuBarExtra {
             MenuBarPanel()
@@ -24,6 +26,38 @@ struct ButterStreamerMacApp: App {
             Image(systemName: "dot.radiowaves.left.and.right")
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+struct ButterCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .appSettings) {
+            Button("Setup & Permissions…") {
+                present { AppNavigation.shared.showSetup = true }
+            }
+        }
+        CommandGroup(replacing: .help) {
+            Button("Setup & Permissions…") {
+                present { AppNavigation.shared.showSetup = true }
+            }
+            Button("Presets…") {
+                present { AppNavigation.shared.open(.presets) }
+            }
+        }
+    }
+
+    @MainActor
+    private func present(_ action: @escaping @MainActor () -> Void) {
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        if let window = NSApplication.shared.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+            window.makeKeyAndOrderFront(nil)
+            action()
+        } else {
+            openWindow(id: "main")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { action() }
+        }
     }
 }
 
@@ -44,6 +78,7 @@ struct MenuBarPanel: View {
                 .lineLimit(2)
             HStack {
                 TextField("Artist - Title", text: $draft)
+                    .editableControl()
                 Button("Update") {
                     model.metadataDraft = draft
                     model.pushMetadata()

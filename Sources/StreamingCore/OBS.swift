@@ -38,7 +38,11 @@ public struct OBSSyncSettings: Equatable, Sendable, Codable {
         self.controlOBS = controlOBS
     }
 
+    /// Follow OBS off. Used for saved files that have no OBS block (written before 0.2.0).
     public static let `default` = OBSSyncSettings()
+
+    /// Fresh installs follow OBS Streaming, so the stream starts and stops with OBS.
+    public static let freshInstall = OBSSyncSettings(enabled: true, follow: .streaming)
     /// Keychain account for the obs-websocket password.
     public static let passwordAccount = "obs.websocket"
 
@@ -166,14 +170,24 @@ public struct OBSResponse: Equatable, Sendable {
     public var code: Int
     public var comment: String?
     public var outputActive: Bool?
+    /// `responseData` re-encoded as JSON, for requests whose reply carries more than a status.
+    public var responseData: Data?
 
-    public init(requestType: String, requestId: String, result: Bool, code: Int, comment: String?, outputActive: Bool?) {
+    public init(requestType: String, requestId: String, result: Bool, code: Int, comment: String?, outputActive: Bool?, responseData: Data? = nil) {
         self.requestType = requestType
         self.requestId = requestId
         self.result = result
         self.code = code
         self.comment = comment
         self.outputActive = outputActive
+        self.responseData = responseData
+    }
+
+    /// `responseData` as a dictionary, or empty when there is none.
+    public var responseObject: [String: Any] {
+        guard let responseData,
+              let object = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] else { return [:] }
+        return object
     }
 }
 
@@ -226,7 +240,8 @@ public enum OBSParser {
                 result: boolValue(status["result"]) ?? false,
                 code: intValue(status["code"]) ?? 0,
                 comment: status["comment"] as? String,
-                outputActive: boolValue(response["outputActive"])
+                outputActive: boolValue(response["outputActive"]),
+                responseData: response.isEmpty ? nil : (try? JSONSerialization.data(withJSONObject: response))
             ))
         default:
             return .other(op: op)
@@ -258,13 +273,17 @@ public enum OBSMessages {
         return json(["op": 1, "d": payload])
     }
 
-    public static func request(type: String, id: String) -> String {
-        json([
+    public static func request(type: String, id: String, data: [String: Any]? = nil) -> String {
+        var d: [String: Any] = [
+            "requestType": type,
+            "requestId": id,
+        ]
+        if let data, !data.isEmpty {
+            d["requestData"] = data
+        }
+        return json([
             "op": 6,
-            "d": [
-                "requestType": type,
-                "requestId": id,
-            ],
+            "d": d,
         ])
     }
 
@@ -436,5 +455,79 @@ public struct OBSLinkController: Equatable, Sendable {
             return .disconnect
         }
         return nil
+    }
+}
+
+/// OBS audio monitoring values (`monitorType`).
+public enum OBSMonitorType {
+    public static let none = "OBS_MONITORING_TYPE_NONE"
+    public static let monitorOnly = "OBS_MONITORING_TYPE_MONITOR_ONLY"
+    public static let monitorAndOutput = "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT"
+}
+
+/// One OBS input from `GetInputList`.
+public struct OBSInputInfo: Equatable, Sendable {
+    public var name: String
+    public var kind: String
+    public var unversionedKind: String
+
+    public init(name: String, kind: String, unversionedKind: String? = nil) {
+        self.name = name
+        self.kind = kind
+        self.unversionedKind = unversionedKind ?? kind
+    }
+}
+
+/// Picks which OBS inputs "Use OBS audio" should monitor.
+public enum OBSAudioInputs {
+    /// Input kinds that never carry audio. Everything else is checked with
+    /// `GetInputAudioMonitorType`, which fails for inputs without audio.
+    static let silentKinds: Set<String> = [
+        "image_source", "slideshow", "color_source", "color_source_v2", "color_source_v3",
+        "text_gdiplus", "text_gdiplus_v2", "text_gdiplus_v3", "text_ft2_source", "text_ft2_source_v2",
+        "monitor_capture", "window_capture", "game_capture", "display_capture",
+        "browser_source", // checked anyway below; listed only for documentation
+    ]
+
+    public static func parseInputList(_ response: [String: Any]) -> [OBSInputInfo] {
+        guard let inputs = response["inputs"] as? [[String: Any]] else { return [] }
+        return inputs.compactMap { item in
+            guard let name = item["inputName"] as? String, !name.isEmpty else { return nil }
+            let kind = item["inputKind"] as? String ?? ""
+            let unversioned = item["unversionedInputKind"] as? String ?? kind
+            return OBSInputInfo(name: name, kind: kind, unversionedKind: unversioned)
+        }
+    }
+
+    /// False only for kinds known to have no audio. Browser sources do carry audio.
+    public static func mayHaveAudio(_ input: OBSInputInfo) -> Bool {
+        var silent = silentKinds
+        silent.remove("browser_source")
+        return !silent.contains(input.unversionedKind) && !silent.contains(input.kind)
+    }
+
+    /// Kinds that capture the Mac's own output. Monitoring these while Butter captures
+    /// OBS can loop the monitored sound back into OBS.
+    public static func capturesDesktopAudio(_ input: OBSInputInfo) -> Bool {
+        let kinds = [input.kind, input.unversionedKind]
+        return kinds.contains { kind in
+            kind == "coreaudio_output_capture" || kind.hasPrefix("screen_capture") || kind.hasPrefix("sck_")
+        }
+    }
+}
+
+extension OBSAudioInputs {
+    /// Microphones, mixers, audio interfaces, and capture of desktop or application audio.
+    public static func isAudioCapture(_ input: OBSInputInfo) -> Bool {
+        let captures: Set<String> = [
+            "coreaudio_input_capture", "coreaudio_output_capture", "coreaudio_sck",
+            "audio_input_capture", "audio_output_capture",
+            "wasapi_input_capture", "wasapi_output_capture", "wasapi_process_output_capture",
+            "pulse_input_capture", "pulse_output_capture", "alsa_input_capture",
+            "jack_output_capture", "sck_audio_capture", "screen_capture",
+            "pipewire-screen-capture-source", "pipewire-window-capture-source",
+            "pipewire-desktop-capture-source", "asio_input_capture",
+        ]
+        return captures.contains(input.unversionedKind) || captures.contains(input.kind)
     }
 }
