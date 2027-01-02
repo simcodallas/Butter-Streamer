@@ -46,6 +46,14 @@ while IFS= read -r -d '' f; do
 done < <(find "$APP" -type f -print0)
 [ "$fail" = 0 ]
 
+# Rebuild the ICNS from the icon PNGs with Apple's iconutil before signing.
+# The asset catalog supplies Assets.car; this ICNS also gives the DMG its volume icon.
+mkdir -p "$WORK/AppIcon.iconset"
+cp "$ROOT/App/macOS/Assets.xcassets/AppIcon.appiconset/"*.png "$WORK/AppIcon.iconset/"
+iconutil -c icns "$WORK/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+cp "$APP/Contents/Resources/AppIcon.icns" "$WORK/AppIcon.icns"
+python3 "$ROOT/scripts/verify-macos-icon.py" "$APP"
+
 # Sign libraries first, then the app with its entitlements.
 # CI sets BUTTER_SIGNING_IDENTITY to the stable self-signed certificate.
 # Local builds and forks without that certificate fall back to ad-hoc signing.
@@ -102,7 +110,40 @@ mkdir -p "$WORK/dmg"
 ditto "$APP" "$WORK/dmg/ButterStreamer.app"
 ln -s /Applications "$WORK/dmg/Applications"
 cp "$ROOT/docs/Read Me - Install.txt" "$WORK/dmg/Read Me - Install.txt"
-hdiutil create -volname "Butter Streamer" -srcfolder "$WORK/dmg" -ov -format UDZO "$OUT/ButterStreamer-macOS.dmg"
+cp "$WORK/AppIcon.icns" "$WORK/dmg/.VolumeIcon.icns"
+
+# A custom volume icon also needs the custom-icon flag on the volume's root folder.
+hdiutil create -volname "Butter Streamer" -srcfolder "$WORK/dmg" -ov -format UDRW "$WORK/writable.dmg"
+mkdir -p "$WORK/mount"
+hdiutil attach "$WORK/writable.dmg" -mountpoint "$WORK/mount" -nobrowse -quiet
+if ! python3 - "$WORK/mount" <<'PY'
+import ctypes, os, sys
+
+# FinderInfo is 32 bytes; kHasCustomIcon (0x0400) is in the big-endian flags at byte 8.
+libc = ctypes.CDLL(None, use_errno=True)
+libc.getxattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int]
+libc.getxattr.restype = ctypes.c_ssize_t
+libc.setxattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int]
+libc.setxattr.restype = ctypes.c_int
+path = os.fsencode(sys.argv[1])
+name = b"com.apple.FinderInfo"
+buf = ctypes.create_string_buffer(32)
+n = libc.getxattr(path, name, buf, 32, 0, 0)
+data = bytearray(buf.raw if n == 32 else 32)
+data[8] |= 0x04
+out = ctypes.create_string_buffer(bytes(data), 32)
+if libc.setxattr(path, name, out, 32, 0, 0) != 0:
+    err = ctypes.get_errno()
+    raise OSError(err, os.strerror(err))
+os.sync()
+PY
+then
+  hdiutil detach "$WORK/mount" -quiet || true
+  echo "ERROR: could not set DMG volume icon." >&2
+  exit 1
+fi
+hdiutil detach "$WORK/mount" -quiet
+hdiutil convert "$WORK/writable.dmg" -format UDZO -o "$OUT/ButterStreamer-macOS.dmg"
 
 # Check the mounted disk image contains the installer files.
 mkdir -p "$WORK/mount"
@@ -111,7 +152,20 @@ DMG_OK=1
 [ -d "$WORK/mount/ButterStreamer.app" ] || DMG_OK=0
 [ "$(readlink "$WORK/mount/Applications")" = "/Applications" ] || DMG_OK=0
 [ -f "$WORK/mount/Read Me - Install.txt" ] || DMG_OK=0
-ls -l "$WORK/mount"
+cmp -s "$WORK/mount/.VolumeIcon.icns" "$WORK/AppIcon.icns" || DMG_OK=0
+xattr -px com.apple.FinderInfo "$WORK/mount" > "$WORK/finderinfo.txt" || DMG_OK=0
+python3 - "$WORK/finderinfo.txt" <<'PY' || DMG_OK=0
+import sys
+try:
+    with open(sys.argv[1]) as f:
+        data = bytes.fromhex(f.read())
+    assert len(data) == 32 and data[8] & 0x04
+    print("DMG volume icon verified.")
+except Exception as e:
+    print("ERROR: DMG volume icon flag missing:", e, file=sys.stderr)
+    sys.exit(1)
+PY
+ls -la "$WORK/mount"
 hdiutil detach "$WORK/mount" -quiet
 [ "$DMG_OK" = 1 ] || { echo "ERROR: DMG is missing installer files." >&2; exit 1; }
 
@@ -119,4 +173,5 @@ hdiutil detach "$WORK/mount" -quiet
 mkdir -p "$WORK/check"
 ditto -x -k "$OUT/ButterStreamer-macOS.zip" "$WORK/check"
 codesign --verify --deep --strict "$WORK/check/ButterStreamer.app"
+python3 "$ROOT/scripts/verify-macos-icon.py" "$WORK/check/ButterStreamer.app"
 ls -l "$OUT"
