@@ -10,7 +10,7 @@ BUTT ([broadcast using this tool](https://danielnoethen.de/butt/)) is the featur
 1. **Download** the [latest Butter Streamer DMG](https://github.com/simcodallas/Butter-Streamer/releases/latest) and open it.
 2. **Drag ButterStreamer onto Applications**, then open Butter Streamer from your Applications folder.
 3. **If macOS warns you the first time**, dismiss the warning and go to **System Settings → Privacy & Security**. Scroll down and click **Open Anyway** next to ButterStreamer. The app is self-signed, not signed with an Apple Developer ID or notarized, so macOS still shows this warning.
-4. **Follow the setup checklist** to allow Screen & System Audio Recording. If macOS asks, click **Quit & Reopen**. You can return to the checklist from the **Help** menu or from the Audio and OBS pages.
+4. **Follow the setup checklist** to allow Screen & System Audio Recording. **After you allow it, click Quit & Reopen.** Until Butter is quit and reopened, the app list stays empty and the meters stay at -120. You can return to the checklist from the **Help** menu or from the Audio and OBS pages.
 5. **Load the Rocket Radio preset** with **Use Rocket Radio preset** in the checklist, or go to **Presets → Rocket Radio → Load**. If someone sent you a preset, click **Import preset…**, double-click the file, or drag it onto the app. Then enter your DJ password and click **Save to Keychain**.
 
 ## Download and first run (Mac)

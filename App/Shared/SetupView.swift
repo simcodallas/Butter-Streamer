@@ -109,7 +109,7 @@ struct SetupView: View {
                                 openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
                             }
                         }
-                        Text("After allowing access, quit and reopen Butter Streamer so macOS applies the change.")
+                        Text("After you allow it, click Quit & Reopen. Until Butter is quit and reopened, the app list stays empty and the meters stay at -120.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
