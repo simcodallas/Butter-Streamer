@@ -48,6 +48,7 @@ final class SystemAudioCapture: NSObject, AudioCapturing, SCStreamOutput, SCStre
         case application(bundleID: String, name: String)
     }
 
+    private let streamLock = NSLock()
     private var stream: SCStream?
     private var onPCM: (([Float], Int, Double) -> Void)?
     private let target: Target
@@ -69,8 +70,10 @@ final class SystemAudioCapture: NSObject, AudioCapturing, SCStreamOutput, SCStre
     }
 
     func stop() {
-        let stream = stream
+        streamLock.lock()
+        let stream = self.stream
         self.stream = nil
+        streamLock.unlock()
         if let stream {
             Task { try? await stream.stopCapture() }
         }
@@ -115,7 +118,9 @@ final class SystemAudioCapture: NSObject, AudioCapturing, SCStreamOutput, SCStre
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "butter.system-audio"))
         try await stream.startCapture()
+        streamLock.lock()
         self.stream = stream
+        streamLock.unlock()
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {

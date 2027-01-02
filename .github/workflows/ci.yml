@@ -32,7 +32,7 @@ jobs:
         run: swift test
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -40,9 +40,23 @@ jobs:
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
+      - name: Select newest Xcode (prefer 26.x)
+        run: |
+          SELECTED=""
+          for candidate in /Applications/Xcode_26.*.app /Applications/Xcode.app; do
+            if [ -d "$candidate" ]; then
+              SELECTED="$candidate"
+            fi
+          done
+          # Pick the highest versioned Xcode_26.* if multiple exist.
+          HIGHEST="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$HIGHEST" ]; then
+            SELECTED="$HIGHEST"
+          fi
+          if [ -n "$SELECTED" ]; then
+            echo "Selecting $SELECTED"
+            sudo xcode-select -s "$SELECTED/Contents/Developer"
+          fi
       - name: Tool versions
         run: xcodebuild -version && swift --version && sw_vers
       - name: Cache Homebrew downloads
@@ -141,3 +155,22 @@ jobs:
             release-out/ButterStreamer-macOS.zip
             release-out/ButterStreamer-macOS.dmg
           generate_release_notes: true
+
+  smoke-macos-15:
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built Mac app
+        uses: actions/download-artifact@v4
+        with:
+          name: ButterStreamer-macOS
+          path: artifact
+      - name: Unzip and smoke test on macOS 15
+        run: |
+          set -euo pipefail
+          mkdir -p check
+          ditto -x -k artifact/ButterStreamer-macOS.zip check
+          codesign --verify --deep --strict check/ButterStreamer.app
+          bash scripts/smoke-test-macos.sh check/ButterStreamer.app 10

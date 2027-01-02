@@ -3,6 +3,7 @@ import StreamingCore
 
 /// obs-websocket v5 client. OBS 28 and later speak this on 127.0.0.1:4455.
 /// Reconnects back off from 1 second to 15 so a quit OBS does not spin.
+@MainActor
 final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
     var onStatus: ((OBSConnectionStatus) -> Void)?
     var onCommand: ((OBSLinkCommand) -> Void)?
@@ -21,7 +22,7 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
     private var loggedDisconnect = false
     private var socketGeneration = 0
     private var generationByTask: [ObjectIdentifier: Int] = [:]
-    private var retryItem: DispatchWorkItem?
+    private var retryTask: Task<Void, Never>?
     private var status: OBSConnectionStatus = .disabled
     /// nil until Butter's Connect/Disconnect asks OBS to move, while the socket is still down.
     private var pendingControl: Bool?
@@ -30,7 +31,7 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
 
     private struct PendingRequest {
         var continuation: CheckedContinuation<OBSResponse, Error>
-        var timeout: DispatchWorkItem
+        var timeout: Task<Void, Never>
     }
 
     var isConnected: Bool { identified && task != nil }
@@ -123,12 +124,13 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
         let id = "butter-\(nextRequestNumber)"
         let text = OBSMessages.request(type: type, id: id, data: data)
         let response: OBSResponse = try await withCheckedThrowingContinuation { continuation in
-            let item = DispatchWorkItem { [weak self] in
-                guard let self, let pending = self.pendingRequests.removeValue(forKey: id) else { return }
+            let timeoutNanos = UInt64(max(0.1, timeout) * 1_000_000_000)
+            let timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: timeoutNanos)
+                guard !Task.isCancelled, let self, let pending = self.pendingRequests.removeValue(forKey: id) else { return }
                 pending.continuation.resume(throwing: OBSRequestError.timedOut(type))
             }
-            pendingRequests[id] = PendingRequest(continuation: continuation, timeout: item)
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: item)
+            pendingRequests[id] = PendingRequest(continuation: continuation, timeout: timeoutTask)
             send(text)
         }
         guard response.result else {
@@ -169,27 +171,34 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
 
     private func receive(generation: Int) {
         task?.receive { [weak self] result in
-            DispatchQueue.main.async {
+            let text: String?
+            let failed: Bool
+            switch result {
+            case .success(let message):
+                failed = false
+                switch message {
+                case .string(let value):
+                    text = value
+                case .data(let data):
+                    text = String(data: data, encoding: .utf8)
+                @unknown default:
+                    text = nil
+                }
+            case .failure:
+                failed = true
+                text = nil
+            }
+            Task { @MainActor [weak self] in
                 guard let self, generation == self.socketGeneration else { return }
-                switch result {
-                case .success(let message):
-                    let text: String?
-                    switch message {
-                    case .string(let value):
-                        text = value
-                    case .data(let data):
-                        text = String(data: data, encoding: .utf8)
-                    @unknown default:
-                        text = nil
-                    }
-                    if let text, let inbound = OBSParser.parse(text: text) {
-                        self.handle(inbound)
-                    }
-                    if generation == self.socketGeneration {
-                        self.receive(generation: generation)
-                    }
-                case .failure:
+                if failed {
                     self.handleClose(generation: generation)
+                    return
+                }
+                if let text, let inbound = OBSParser.parse(text: text) {
+                    self.handle(inbound)
+                }
+                if generation == self.socketGeneration {
+                    self.receive(generation: generation)
                 }
             }
         }
@@ -265,17 +274,17 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
 
     private func schedule(_ delay: TimeInterval) {
         cancelRetry()
-        let item = DispatchWorkItem { [weak self] in
-            guard let self, self.wantRunning else { return }
+        let delayNanos = UInt64(max(0.1, delay) * 1_000_000_000)
+        retryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanos)
+            guard !Task.isCancelled, let self, self.wantRunning else { return }
             self.openSocket()
         }
-        retryItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func cancelRetry() {
-        retryItem?.cancel()
-        retryItem = nil
+        retryTask?.cancel()
+        retryTask = nil
     }
 
     private func send(_ text: String) {
@@ -288,14 +297,14 @@ final class OBSSyncClient: NSObject, URLSessionWebSocketDelegate {
         onStatus?(status)
     }
 
-    func urlSession(
+    nonisolated func urlSession(
         _ session: URLSession,
         webSocketTask: URLSessionWebSocketTask,
         didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
         reason: Data?
     ) {
         let id = ObjectIdentifier(webSocketTask)
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self, let generation = self.generationByTask[id] else { return }
             self.generationByTask[id] = nil
             self.handleClose(generation: generation)

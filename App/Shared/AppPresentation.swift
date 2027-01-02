@@ -31,14 +31,11 @@ struct PresetAlerts: ViewModifier {
             } message: {
                 Text("Butter Streamer will read the WebSocket port from OBS and save the OBS password in your Keychain.")
             }
-            .background(
-                Color.clear
-                    .alert("Butter Streamer", isPresented: binding(\AppNavigation.showNotice)) {
-                        Button("OK", role: .cancel) {}
-                    } message: {
-                        Text(nav.notice)
-                    }
-            )
+            .alert("Butter Streamer", isPresented: binding(\AppNavigation.showNotice)) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(nav.notice)
+            }
     }
 }
 
@@ -53,14 +50,12 @@ struct AppPresentation: ViewModifier {
                     .environmentObject(model)
                     .environmentObject(model.meters)
             }
-            .background(
-                Color.clear.sheet(isPresented: $nav.showExport) {
-                    if let preset = nav.exportPreset {
-                        PresetExportView(preset: preset)
-                            .environmentObject(model)
-                    }
+            .sheet(isPresented: $nav.showExport) {
+                if let preset = nav.exportPreset {
+                    PresetExportView(preset: preset)
+                        .environmentObject(model)
                 }
-            )
+            }
             .onOpenURL { url in
                 handle(url)
             }

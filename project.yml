@@ -7,8 +7,8 @@ options:
   createIntermediateGroups: true
 settings:
   SWIFT_VERSION: "5.9"
-  MARKETING_VERSION: "0.2.4"
-  CURRENT_PROJECT_VERSION: "6"
+  MARKETING_VERSION: "0.2.5"
+  CURRENT_PROJECT_VERSION: "7"
   CODE_SIGN_STYLE: Automatic
 packages:
   StreamingCore:
@@ -34,6 +34,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: NO
+        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: NO
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
         LIBRARY_SEARCH_PATHS: "$(inherited) /opt/homebrew/lib /usr/local/lib"
   ButterStreamerIOS:

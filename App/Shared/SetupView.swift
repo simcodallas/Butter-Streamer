@@ -10,7 +10,7 @@ import CoreGraphics
 final class PermissionStatus: ObservableObject {
     @Published private(set) var screen = false
     @Published private(set) var microphone: AVAuthorizationStatus = .notDetermined
-    private var timer: Timer?
+    private var pollTask: Task<Void, Never>?
 
     func refresh() {
         #if os(macOS)
@@ -25,15 +25,19 @@ final class PermissionStatus: ObservableObject {
 
     func start() {
         refresh()
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        pollTask?.cancel()
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                self.refresh()
+            }
         }
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        pollTask?.cancel()
+        pollTask = nil
     }
 }
 
@@ -206,15 +210,18 @@ struct SetupView: View {
             permissions.start()
             model.refreshDevices()
             model.refreshPasswordFlag()
-            #if os(macOS)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                model.offerOBSSavedConnection(automatic: true)
-            }
-            #endif
+
             if nav.passwordFocusRequest > 0 && model.snapshot.authenticationFailure != nil {
                 passwordFocused = true
             }
         }
+        #if os(macOS)
+        .task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            model.offerOBSSavedConnection(automatic: true)
+        }
+        #endif
         .onDisappear {
             permissions.stop()
             UserDefaults.standard.set(true, forKey: "ButterSetupCompleted")

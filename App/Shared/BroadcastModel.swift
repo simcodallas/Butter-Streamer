@@ -103,7 +103,7 @@ final class BroadcastModel: ObservableObject {
     let engine: BroadcastEngine
     let secrets: SecretStore
     private let obsClient = OBSSyncClient()
-    private var timer: Timer?
+    private var pollTask: Task<Void, Never>?
     private var capture: AudioCapturing?
     private var booted = false
     private var lastScriptedSong = ""
@@ -123,12 +123,15 @@ final class BroadcastModel: ObservableObject {
         guard !booted else { return }
         booted = true
         reloadPresets()
-        if !UserDefaults.standard.bool(forKey: "ButterSetupCompleted") {
-            AppNavigation.shared.showSetup = true
-        } else if UserDefaults.standard.bool(forKey: "ButterReopenSetup") {
-            AppNavigation.shared.showSetup = true
-        }
+        let shouldShowSetup = !UserDefaults.standard.bool(forKey: "ButterSetupCompleted")
+            || UserDefaults.standard.bool(forKey: "ButterReopenSetup")
         UserDefaults.standard.removeObject(forKey: "ButterReopenSetup")
+        if shouldShowSetup {
+            Task { @MainActor in
+                await Task.yield()
+                AppNavigation.shared.showSetup = true
+            }
+        }
         do {
             try engine.startBackgroundServices()
         } catch {
@@ -147,9 +150,12 @@ final class BroadcastModel: ObservableObject {
         refreshAudioApps()
         restartCapture()
         refreshOBS()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.poll()
+        pollTask?.cancel()
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled, let self else { break }
+                self.poll()
             }
         }
         poll()

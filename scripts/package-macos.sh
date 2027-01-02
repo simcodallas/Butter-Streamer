@@ -92,20 +92,8 @@ for d in "$FW"/*.dylib; do
   done
 done
 
-# Launch smoke test: the app should still be running after a few seconds.
-"$APP/Contents/MacOS/ButterStreamer" > "$WORK/launch.log" 2>&1 &
-pid=$!
-sleep 8
-if kill -0 "$pid" 2>/dev/null; then
-  echo "Launch smoke test: app still running after 8 s"
-  kill "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
-else
-  code=0; wait "$pid" || code=$?
-  echo "Launch smoke test: app exited early with $code" >&2
-  cat "$WORK/launch.log" >&2
-  exit 1
-fi
+# Launch smoke test: verify no embedded Swift dylibs, 10 s runtime, and no crash reports.
+bash "$ROOT/scripts/smoke-test-macos.sh" "$APP" 10
 
 rm -f "$OUT/ButterStreamer-macOS.zip" "$OUT/ButterStreamer-macOS.dmg"
 ditto -c -k --keepParent "$APP" "$OUT/ButterStreamer-macOS.zip"
